@@ -1,0 +1,27 @@
+mobile/lib/core/prefs.dart
+  s_372c561329e2f6::t_fca7c76ad6e33f 60-63
+mobile/lib/folio/auto_login.dart
+  s_372c561329e2f6::t_85fb5d26a9d497 1-45
+mobile/lib/folio/inbox_page.dart
+  s_372c561329e2f6::t_6b92aa187b50ea 16,20,23,43,69-84
+mobile/lib/folio/shell.dart
+  s_372c561329e2f6::t_d2d7ca64016468 11,29,34,45,52,66,91-94
+mobile/lib/ui/login_page.dart
+  s_372c561329e2f6::t_fb6009488d5d20 242
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.4.1",
+  "base_commit_sha": "edc22dc47189b2b34f748bcc50b40bc8e4b4f28f",
+  "prompts": {},
+  "sessions": {
+    "s_372c561329e2f6": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "f5d02ce0-b19a-4cca-be1d-9cbfc7822cf0",
+        "model": "unknown"
+      },
+      "human_author": "mrxf <zhshy123@foxmail.com>"
+    }
+  }
+}

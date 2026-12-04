@@ -1,0 +1,27 @@
+mobile/lib/core/version.dart
+  s_5a50fd21bb70c7::t_fdba89536dd010 2
+mobile/pubspec.yaml
+  s_5a50fd21bb70c7::t_bfd1a76b940199 19
+package.json
+  s_5a50fd21bb70c7::t_a0b88720f86d18 3
+src-tauri/Cargo.lock
+  s_5a50fd21bb70c7::t_3bdadb5dd656ce 13
+src-tauri/Cargo.toml
+  s_5a50fd21bb70c7::t_e1a27a0d94e380 3
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.4.1",
+  "base_commit_sha": "2657cf9d5d156265f5d574bdf41fd65640f0cb5c",
+  "prompts": {},
+  "sessions": {
+    "s_5a50fd21bb70c7": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "77b1795f-9a2a-4f2c-b549-336f93c667b9",
+        "model": "unknown"
+      },
+      "human_author": "mrxf <zhshy123@foxmail.com>"
+    }
+  }
+}

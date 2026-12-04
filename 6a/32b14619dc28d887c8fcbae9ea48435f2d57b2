@@ -1,0 +1,39 @@
+src-tauri/src/lib.rs
+  s_5a50fd21bb70c7::t_e1c833dae123e2 2,59,81-86,147-149
+src-tauri/src/updater.rs
+  s_5a50fd21bb70c7::t_915a58922c4d07 92,179
+src/llm-ui.js
+  s_5a50fd21bb70c7::t_b634dd9becd23a 1-281
+src/llm.js
+  s_5a50fd21bb70c7::t_37b2e3e66d09d4 1-290
+src/models.js
+  s_5a50fd21bb70c7::t_a32c11c29d9b8a 17-24,26-47,50,72-73,79,82-88,102-103
+src/native.js
+  s_5a50fd21bb70c7::t_ce097586b2edcd 14-16,212-287
+index.html
+  s_5a50fd21bb70c7::t_59d57f4b16385c 211-212,319-322
+src-tauri/src/llm.rs
+  s_5a50fd21bb70c7::t_df9da2353a4eb2 1-374
+src/i18n.js
+  s_5a50fd21bb70c7::t_68a3614ca6ad7c 179-235,615-671
+src/main.js
+  s_5a50fd21bb70c7::t_eefd0c416c548b 21-22,65-67,617-701,735,755-756,759,902,1077-1080,1093,1299-1300,1744-1746,1773,1776,1807-1809,1817-1821,1829-1838,1869-1875,1877,1880,2680-2681,2689-2692,2696,2698-2709,2713-2714,2754-2755,2757,2775-2777,2843,2868
+src/style.css
+  s_5a50fd21bb70c7::t_f09829fe8072c8 906-969
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.4.1",
+  "base_commit_sha": "6a32b14619dc28d887c8fcbae9ea48435f2d57b2",
+  "prompts": {},
+  "sessions": {
+    "s_5a50fd21bb70c7": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "77b1795f-9a2a-4f2c-b549-336f93c667b9",
+        "model": "unknown"
+      },
+      "human_author": "mrxf <zhshy123@foxmail.com>"
+    }
+  }
+}

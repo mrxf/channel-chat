@@ -1,8 +1,10 @@
-// 书架：收藏 / 最近阅读，两列封面网格
+// 书架：收藏 / 最近阅读（两列封面网格）+ 我的书摊 / 其他人（读者圈书摊）
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../core/prefs.dart';
+import '../shelf/shelf_hub.dart';
+import '../shelf/shelf_views.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
 import 'article_page.dart';
@@ -10,8 +12,9 @@ import 'articles.dart';
 import 'common.dart';
 
 class LibraryPage extends StatefulWidget {
-  const LibraryPage({super.key, required this.prefs, required this.onExplore});
+  const LibraryPage({super.key, required this.prefs, required this.hub, required this.onExplore});
   final Prefs prefs;
+  final ShelfHub hub;
   final VoidCallback onExplore;
   @override
   State<LibraryPage> createState() => _LibraryPageState();
@@ -24,10 +27,11 @@ class _LibraryPageState extends State<LibraryPage> {
   Widget build(BuildContext context) {
     final p = context.pal;
     return ListenableBuilder(
-      listenable: widget.prefs,
+      listenable: Listenable.merge([widget.prefs, widget.hub]),
       builder: (context, _) {
         final ids = _tab == 0 ? widget.prefs.bookmarks : widget.prefs.history;
         final list = ids.map(articleById).whereType<Article>().toList();
+        final others = widget.hub.peerBookCount;
         return CustomScrollView(physics: const BouncingScrollPhysics(), slivers: [
           SliverToBoxAdapter(
             child: SafeArea(
@@ -35,7 +39,8 @@ class _LibraryPageState extends State<LibraryPage> {
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                 LargeTitle(overline: '${widget.prefs.bookmarks.length} 篇收藏 · ${widget.prefs.history.length} 篇读过', title: '书架'),
                 UnderlineTabs(
-                  tabs: const ['收藏', '最近阅读'],
+                  tabs: ['收藏', '最近阅读', '我的书摊', others > 0 ? '其他人 $others' : '其他人'],
+                  badges: {3: others > 0},
                   index: _tab,
                   onChanged: (i) {
                     HapticFeedback.selectionClick();
@@ -45,7 +50,11 @@ class _LibraryPageState extends State<LibraryPage> {
               ]),
             ),
           ),
-          if (list.isEmpty)
+          if (_tab == 2)
+            ...myStallSlivers(context, widget.hub, widget.prefs, widget.hub.chat.entered)
+          else if (_tab == 3)
+            ...othersSlivers(context, widget.hub, widget.prefs, widget.hub.chat.entered)
+          else if (list.isEmpty)
             SliverFillRemaining(
               hasScrollBody: false,
               child: Padding(

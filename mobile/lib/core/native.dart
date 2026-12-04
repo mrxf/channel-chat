@@ -107,6 +107,28 @@ class Native {
     } catch (_) {}
   }
 
+  /// App 私有文件目录（存放挂载 / 收到的书）
+  static Future<String?> filesDir() async {
+    if (!Platform.isAndroid) return null;
+    try {
+      return await _ch.invokeMethod<String>('filesDir');
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// 系统文件选择器选 txt / md（可多选），原生侧已识别编码（UTF-8 / UTF-16 / GBK）。
+  /// 返回 [{name, text}] 或 [{name, error: 'tooLarge'}]
+  static Future<List<Map<String, String>>> pickTexts() async {
+    if (!Platform.isAndroid) return const [];
+    try {
+      final r = await _ch.invokeMethod<List<Object?>>('pickTexts') ?? const [];
+      return r.whereType<Map>().map((m) => m.map((k, v) => MapEntry('$k', '$v'))).toList();
+    } catch (_) {
+      return const [];
+    }
+  }
+
   /// 系统通知总开关及对应渠道是否处于开启状态
   static Future<bool> notificationsEnabled({bool checkKeepAlive = false}) async {
     if (!Platform.isAndroid) return true;

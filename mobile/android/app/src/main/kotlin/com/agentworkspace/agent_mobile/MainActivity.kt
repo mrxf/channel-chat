@@ -28,7 +28,11 @@ class MainActivity : FlutterActivity() {
         private const val LEGACY_MSG_CHANNEL = "messages"
         private const val REQ_RECORD_AUDIO = 4091
         private const val REQ_CALL_PERMS = 4092
+        private const val REQ_PICK_TEXTS = 4093
+        private const val MAX_TEXT_BYTES = 20 * 1024 * 1024
     }
+
+    private var pendingPickResult: MethodChannel.Result? = null
 
     private var channel: MethodChannel? = null
     private var voiceChannel: MethodChannel? = null
@@ -84,6 +88,8 @@ class MainActivity : FlutterActivity() {
                     openAppDetails()
                     result.success(true)
                 }
+                "filesDir" -> result.success(filesDir.absolutePath)
+                "pickTexts" -> pickTexts(result)
                 else -> result.notImplemented()
             }
         }
@@ -143,6 +149,82 @@ class MainActivity : FlutterActivity() {
         pendingCallPermResult?.success(false)
         pendingCallPermResult = result
         ActivityCompat.requestPermissions(this, missing.toTypedArray(), REQ_CALL_PERMS)
+    }
+
+    // 选择本地 txt / md：系统文件选择器（不需要存储权限），读出内容并自动识别编码
+    private fun pickTexts(result: MethodChannel.Result) {
+        pendingPickResult?.success(emptyList<Any>())
+        pendingPickResult = result
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "*/*"
+            putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("text/plain", "text/markdown", "text/x-markdown", "application/octet-stream", "application/x-markdown"))
+            putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+        }
+        try {
+            @Suppress("DEPRECATION")
+            startActivityForResult(intent, REQ_PICK_TEXTS)
+        } catch (_: Exception) {
+            pendingPickResult = null
+            result.success(emptyList<Any>())
+        }
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        @Suppress("DEPRECATION")
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != REQ_PICK_TEXTS) return
+        val result = pendingPickResult ?: return
+        pendingPickResult = null
+        val uris = mutableListOf<Uri>()
+        if (resultCode == RESULT_OK && data != null) {
+            val clip = data.clipData
+            if (clip != null) for (i in 0 until clip.itemCount) uris.add(clip.getItemAt(i).uri)
+            else data.data?.let { uris.add(it) }
+        }
+        Thread {
+            val out = uris.take(30).mapNotNull { readText(it) }
+            runOnUiThread { result.success(out) }
+        }.start()
+    }
+
+    private fun readText(uri: Uri): Map<String, Any>? = try {
+        var name = uri.lastPathSegment ?: "untitled.txt"
+        contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+            if (c.moveToFirst() && !c.isNull(0)) name = c.getString(0)
+        }
+        val bytes = contentResolver.openInputStream(uri)?.use { s ->
+            val buf = java.io.ByteArrayOutputStream()
+            val chunk = ByteArray(64 * 1024)
+            while (true) {
+                val n = s.read(chunk)
+                if (n < 0) break
+                buf.write(chunk, 0, n)
+                if (buf.size() > MAX_TEXT_BYTES) break
+            }
+            buf.toByteArray()
+        }
+        if (bytes == null) null
+        else if (bytes.size > MAX_TEXT_BYTES) mapOf("name" to name, "error" to "tooLarge")
+        else mapOf("name" to name, "text" to decodeText(bytes))
+    } catch (_: Exception) {
+        null
+    }
+
+    /** BOM → UTF-8（严格校验）→ GB18030（兼容 GBK / GB2312）；中文 txt 小说常见 GBK */
+    private fun decodeText(b: ByteArray): String {
+        if (b.size >= 3 && b[0] == 0xEF.toByte() && b[1] == 0xBB.toByte() && b[2] == 0xBF.toByte()) return String(b, 3, b.size - 3, Charsets.UTF_8)
+        if (b.size >= 2 && b[0] == 0xFF.toByte() && b[1] == 0xFE.toByte()) return String(b, 2, b.size - 2, Charsets.UTF_16LE)
+        if (b.size >= 2 && b[0] == 0xFE.toByte() && b[1] == 0xFF.toByte()) return String(b, 2, b.size - 2, Charsets.UTF_16BE)
+        return try {
+            Charsets.UTF_8.newDecoder()
+                .onMalformedInput(java.nio.charset.CodingErrorAction.REPORT)
+                .onUnmappableCharacter(java.nio.charset.CodingErrorAction.REPORT)
+                .decode(java.nio.ByteBuffer.wrap(b)).toString()
+        } catch (_: java.nio.charset.CharacterCodingException) {
+            String(b, java.nio.charset.Charset.forName("GB18030"))
+        }
     }
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {

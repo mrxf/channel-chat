@@ -128,7 +128,7 @@
         <button class="new-task" id="new-task"><span>＋</span> <em class="plain-em" data-i18n="side.newTask">新建对话</em></button>
         <nav class="side-nav">
           <div class="nav-item">⌕ <span data-i18n="side.search">搜索记录</span></div>
-          <div class="nav-item">◫ <span data-i18n="side.projects">项目空间</span></div>
+          <div class="nav-item" id="nav-shelf">◫ <span data-i18n="side.library">资料库</span><b class="nav-count" id="shelf-count" hidden></b></div>
           <div class="nav-item">⚙ <span data-i18n="side.automations">自动化工作流</span></div>
         </nav>
         <div class="recents-title" data-i18n="side.recents">最近对话</div>
@@ -204,6 +204,9 @@
           <div id="threads"></div>
           <div class="thread" id="decoy" hidden></div>
         </div>
+
+        <!-- 书摊（资料库）：挂本地小说给同房间的人借阅；老板键立即收起 -->
+        <div class="shelf-view" id="shelf-view" hidden></div>
 
         <footer class="composer-wrap">
           <form class="composer" id="composer">

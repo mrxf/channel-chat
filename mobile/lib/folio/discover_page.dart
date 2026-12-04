@@ -5,6 +5,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../core/prefs.dart';
+import '../shelf/shelf_hub.dart';
+import '../shelf/shelf_views.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
 import 'article_page.dart';
@@ -13,8 +15,9 @@ import 'common.dart';
 import 'search_page.dart';
 
 class DiscoverPage extends StatefulWidget {
-  const DiscoverPage({super.key, required this.prefs});
+  const DiscoverPage({super.key, required this.prefs, required this.hub});
   final Prefs prefs;
+  final ShelfHub hub;
   @override
   State<DiscoverPage> createState() => _DiscoverPageState();
 }
@@ -83,6 +86,7 @@ class _DiscoverPageState extends State<DiscoverPage> {
             ),
           ),
           if (_cat == 0) SliverToBoxAdapter(child: _Featured(items: featured, prefs: widget.prefs)),
+          if (_cat == 0) SliverToBoxAdapter(child: ShelfStrip(hub: widget.hub, prefs: widget.prefs)),
           if (_cat == 0)
             SliverToBoxAdapter(
               child: Padding(
@@ -90,6 +94,7 @@ class _DiscoverPageState extends State<DiscoverPage> {
                 child: Text('为你推荐', style: TextStyle(fontSize: 19, fontWeight: FontWeight.w700, color: p.text)),
               ),
             ),
+          if (_cat == 0) SliverToBoxAdapter(child: PeerArticles(hub: widget.hub, prefs: widget.prefs)),
           SliverPadding(
             padding: const EdgeInsets.only(bottom: 110),
             sliver: SliverList.builder(

@@ -6,6 +6,8 @@ import { createCallManager, parseIceServers } from './call.js';
 import { native } from './native.js';
 import { createRunner } from './runner.js';
 import { createDecoyAgent } from './decoy-agent.js';
+import { createShelf } from './shelf.js';
+import { createShelfView } from './shelf-ui.js';
 import { PERSONAS, getPersona, personaLabel } from './personas.js';
 import { SERVER_LIST_URL, DEFAULT_PORT, MAX_ACTION_LEN } from './config.js';
 import { DEFAULT_LANG, t, setLang, getLang, applyDomI18n } from './i18n.js';
@@ -487,6 +489,26 @@ const decoyAgent = createDecoyAgent($('#decoy'), {
   esc,
   onUpdate: () => { if (state.boss) scrollDown(); },
 });
+// 书摊（侧栏「资料库」）：挂本地 txt / md 小说给同房间的人借阅，正文只在设备之间加密传输
+const shelf = createShelf({
+  send: (obj, to) => send(obj, to),
+  members: () => state.members,
+  entered: () => state.entered,
+  toast: (s) => toast(s),
+  beforePick: () => { pickingFile = true; },
+  onChange: () => shelfView?.refresh(),
+});
+const shelfView = createShelfView({
+  shelf,
+  root: $('#shelf-view'),
+  esc,
+  entered: () => state.entered,
+  prefs,
+  savePrefs: () => savePrefs(),
+  beforePick: () => { pickingFile = true; },
+  toast: (s) => toast(s),
+});
+const SHELF_TYPES = new Set(['shelf', 'bget', 'bpart', 'bnak', 'brevoke']);
 const runner = createRunner($('#runner'), {
   profile: persona().runner,
   open: prefs.runnerOpen,
@@ -659,6 +681,7 @@ function connect(first = false) {
           markAllOffline(); // 自己重连：等其他人回 hi 再恢复在线；私聊记录保留
           updateCount(m.count);
           send({ t: 'hello', caps: CAPS, v: APP_VERSION });
+          shelf.onJoined();
           // 重连后几秒内没回来的人视为已离线：不再等他们的旧消息回执，之后再进来也正常提示 connected
           setTimeout(() => {
             if (gen !== connGen) return;
@@ -770,7 +793,7 @@ function markAllOffline() {
     p.conn = null;
   }
   state.conns.clear();
-  if (state.entered) { renderRecents(); renderHeader(); }
+  if (state.entered) { renderRecents(); renderHeader(); shelfView.refresh(); }
 }
 
 /** 移除某成员未完成的回执等待，并在状态变化后重新检查保留轮数 */
@@ -796,6 +819,7 @@ function memberGone(p) {
   if (threadEl(dmConv(p.cid))) sys(t('msg.sysLeave', { who: whoHTML(p, 'who') }), dmConv(p.cid));
   dropFromNeed(p.cid);
   refreshLabels();
+  shelf.onPeerGone(p);
 }
 
 const isVerNewer = (cur, cand) => {
@@ -828,12 +852,17 @@ function onInner(from, m) {
   if (m.dm !== undefined && m.dm !== state.cid) return;
   const { p, isNew, back } = bindMember(from, m);
   const conv = m.dm ? dmConv(p.cid) : GROUP;
+  if (SHELF_TYPES.has(m.t)) {
+    if (m.dm === undefined) shelf.onMessage(p, from, m);
+    return;
+  }
   switch (m.t) {
     case 'hello': // 新人进来：回 hi 并同步设置
     case 'hi':
       checkPeerVersion(p, m);
       if (m.t === 'hello') {
         send({ t: 'hi', cfg: state.cfg, caps: CAPS, v: APP_VERSION }, from);
+        shelf.onHello(from);
         if (!isNew) resendAcked(p, from); // 对方断线重连：补发最近已读回执
       } else {
         if (!state.cfgTouched && m.cfg) { setCfg(m.cfg, false); state.cfgTouched = true; }
@@ -1474,6 +1503,8 @@ function leave() {
       try { ws.close(); } catch { /* ignore */ }
     }
     runner.stop();
+    shelf.onLeave();
+    shelfView.reset();
     native.setUnread(0); state.unread = 0;
     $('#threads').innerHTML = '';
     closePops();
@@ -1545,7 +1576,7 @@ function setBoss(on) {
   renderHeader();
   renderUpdateBadges();
   updateWipeBtn();
-  if (on) { closePops(); closeUpdModal(); }
+  if (on) { closePops(); closeUpdModal(); shelfView.close(); }
   scrollDown();
 }
 
@@ -1556,6 +1587,7 @@ function switchConv(conv) {
   threadOf(conv);
   for (const t of $('#threads').children) t.hidden = t.dataset.conv !== conv;
   setBoss(false);
+  shelfView.close();
   if (!pops.actions.hidden) updateActPreview();
   $('#input').focus();
 }
@@ -1583,6 +1615,7 @@ $('#recents').onclick = (e) => {
 };
 $('#recents').ondblclick = (e) => { if (!e.target.closest('input')) renameRecent(e.target.closest('li')); };
 $('#new-task').onclick = () => setBoss(true);
+$('#nav-shelf').onclick = () => { if (state.boss) setBoss(false); shelfView.toggle(); };
 $('#collapse').onclick = () => document.body.classList.add('side-collapsed');
 $('#expand').onclick = () => document.body.classList.remove('side-collapsed');
 // 打开系统文件选择框时窗口会失焦，这段时间不算「切走」

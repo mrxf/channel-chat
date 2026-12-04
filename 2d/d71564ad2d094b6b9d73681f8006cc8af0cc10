@@ -1,0 +1,55 @@
+index.html
+  s_372c561329e2f6::t_7e74d53411e0c0 131,207-209
+mobile/android/app/src/main/kotlin/com/agentworkspace/agent_mobile/MainActivity.kt
+  s_372c561329e2f6::t_1328e28f3d531c 31-32,35-36,91-92,154-229
+mobile/lib/core/native.dart
+  s_372c561329e2f6::t_372b1f8cb8e2e0 110-131
+mobile/lib/folio/discover_page.dart
+  s_372c561329e2f6::t_760d11a2e53874 8-9,18,20,89,97
+mobile/lib/folio/library_page.dart
+  s_372c561329e2f6::t_1d3a89a3c0c530 1,6-7,15,17,30,34,42-43,53-57
+mobile/lib/shelf/book.dart
+  s_372c561329e2f6::t_b74ae10489ed0f 1-262
+mobile/lib/shelf/book_cover.dart
+  s_372c561329e2f6::t_0a0d573dd83fee 1-153
+mobile/lib/shelf/book_page.dart
+  s_372c561329e2f6::t_5aee89533ca38f 1-326
+mobile/lib/shelf/shelf_hub.dart
+  s_372c561329e2f6::t_def4dc12848be6 1-14,18-21,23-25,27-40,42-47,49-66,68-84,86-399,401-416,418-428,430,432-447,450-453
+mobile/lib/shelf/shelf_views.dart
+  s_372c561329e2f6::t_707e2b902ea4ca 1-484
+mobile/pubspec.yaml
+  s_372c561329e2f6::t_be2ce68a1d5999 76
+mobile/test/shelf_view_test.dart
+  s_372c561329e2f6::t_0e41b724d15cfa 1-23
+package-lock.json
+  s_372c561329e2f6::t_d9374da3d5a33a 3,9-10,16,669-674
+package.json
+  s_372c561329e2f6::t_e88a63b95d648a 24-25
+src/i18n.js
+  s_372c561329e2f6::t_5c1a24f33613d3 77,411
+src/main.js
+  s_372c561329e2f6::t_e98802c3e591c0 9-10,492-511,684,796,822,855-858,865,1506-1507,1579,1590,1618
+src/shelf-ui.js
+  s_372c561329e2f6::t_cbdfc49c014303 1-303
+src/shelf.js
+  s_372c561329e2f6::t_1af378e1fe1671 1-404
+src/style.css
+  s_372c561329e2f6::t_63cc99b7c6b225 735-825
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.4.1",
+  "base_commit_sha": "2dd71564ad2d094b6b9d73681f8006cc8af0cc10",
+  "prompts": {},
+  "sessions": {
+    "s_372c561329e2f6": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "f5d02ce0-b19a-4cca-be1d-9cbfc7822cf0",
+        "model": "unknown"
+      },
+      "human_author": "mrxf <zhshy123@foxmail.com>"
+    }
+  }
+}

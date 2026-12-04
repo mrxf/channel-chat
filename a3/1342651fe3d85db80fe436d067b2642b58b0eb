@@ -1,0 +1,25 @@
+mobile/android/app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml
+  s_372c561329e2f6::t_b5fce00e943b6f 4-5
+mobile/lib/folio/shell.dart
+  s_372c561329e2f6::t_53f6165676b98a 17,46,54,67-72,133,144,146
+mobile/lib/folio/unread.dart
+  s_372c561329e2f6::t_034b1e256ae40a 1-205
+mobile/lib/main.dart
+  s_372c561329e2f6::t_70c498fb5d1a65 8,31-38,42,55,64
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.4.1",
+  "base_commit_sha": "a31342651fe3d85db80fe436d067b2642b58b0eb",
+  "prompts": {},
+  "sessions": {
+    "s_372c561329e2f6": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "f5d02ce0-b19a-4cca-be1d-9cbfc7822cf0",
+        "model": "unknown"
+      },
+      "human_author": "mrxf <zhshy123@foxmail.com>"
+    }
+  }
+}

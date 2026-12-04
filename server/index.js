@@ -45,7 +45,7 @@ const server = http.createServer((req, res) => {
     res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8', 'Access-Control-Allow-Origin': '*', 'Cache-Control': 'no-store' });
     res.end(JSON.stringify(obj));
   };
-  if (pathname === '/' || pathname === '/health') return json(200, { ok: true, name: NAME, app: 'agent-relay', version: 2, features: ['media', 'direct'] });
+  if (pathname === '/' || pathname === '/health') return json(200, { ok: true, name: NAME, app: 'agent-relay', version: 2, features: ['media', 'direct', 'multi'] });
   if (pathname === '/actions') return json(200, { actions: loadActions() });
   json(404, { ok: false });
 });
@@ -53,7 +53,7 @@ const server = http.createServer((req, res) => {
 let last = '';
 attachRelay(server, {
   debug: DEBUG,
-  getWelcome: () => ({ name: NAME, actions: loadActions(), maxActionLength: MAX_ACTION_LEN, features: ['media', 'direct'], version: 2 }),
+  getWelcome: () => ({ name: NAME, actions: loadActions(), maxActionLength: MAX_ACTION_LEN, features: ['media', 'direct', 'multi'], version: 2 }),
   onStats: ({ clients, rooms }) => {
     const line = `${clients} 个连接 · ${rooms} 个房间`;
     if (!QUIET && line !== last) console.log(`  [${new Date().toLocaleTimeString()}] ${line}`);

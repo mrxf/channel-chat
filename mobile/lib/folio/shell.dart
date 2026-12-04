@@ -7,8 +7,9 @@ import 'package:flutter/services.dart';
 
 import '../chat/chat_controller.dart';
 import '../core/prefs.dart';
+import '../shelf/shelf_hub.dart';
 import '../ui/theme.dart';
-import 'auto_login.dart';
+import '../circle/circle_hub.dart';
 import 'common.dart';
 import 'discover_page.dart';
 import 'inbox_page.dart';
@@ -17,8 +18,8 @@ import 'me_page.dart';
 import 'unread.dart';
 
 class FolioShell extends StatefulWidget {
-  const FolioShell({super.key, required this.chat, required this.prefs, required this.navKey});
-  final ChatController chat;
+  const FolioShell({super.key, required this.hub, required this.prefs, required this.navKey});
+  final CircleHub hub;
   final Prefs prefs;
   final GlobalKey<NavigatorState> navKey;
   @override
@@ -27,39 +28,43 @@ class FolioShell extends StatefulWidget {
 
 class _FolioShellState extends State<FolioShell> with WidgetsBindingObserver {
   int _tab = 0;
-  late final _auto = AutoLogin(widget.chat, widget.prefs);
-  bool _wasEntered = false;
+  bool _wasSignedIn = false;
+  // 没有圈子时书摊挂在一个空闲的控制器上（只用于本地「我的书摊」）
+  late final _idle = ChatController(widget.prefs, host: widget.hub);
+  late final _shelf = ShelfHub(hub.focus ?? _idle);
   late final List<Widget> _pages = [
-    DiscoverPage(prefs: widget.prefs),
-    LibraryPage(prefs: widget.prefs, onExplore: () => _go(0)),
-    InboxPage(chat: widget.chat, prefs: widget.prefs, auto: _auto, onLeave: _confirmLeave),
-    MePage(chat: widget.chat, prefs: widget.prefs, onLeave: _confirmLeave, onOpenInbox: () => _go(2)),
+    DiscoverPage(prefs: widget.prefs, hub: _shelf),
+    LibraryPage(prefs: widget.prefs, hub: _shelf, onExplore: () => _go(0)),
+    InboxPage(hub: hub, prefs: widget.prefs),
+    MePage(hub: hub, prefs: widget.prefs, onSignOut: _confirmSignOut, onOpenInbox: () => _go(2)),
   ];
 
-  ChatController get chat => widget.chat;
+  CircleHub get hub => widget.hub;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    chat.addListener(_onChat);
+    _wasSignedIn = hub.signedIn;
+    hub.addListener(_onHub);
     openInboxRequest.addListener(_openInbox);
-    _auto.tryJoin();
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
-    chat.removeListener(_onChat);
+    hub.removeListener(_onHub);
     openInboxRequest.removeListener(_openInbox);
-    _auto.dispose();
+    _shelf.dispose();
+    _idle.dispose();
     super.dispose();
   }
 
-  /// 加入成功：关掉登录页；退出 / 被动断开：关掉会话页等所有推入页面
-  void _onChat() {
-    if (chat.entered != _wasEntered) {
-      _wasEntered = chat.entered;
+  /// 登录成功：关掉登录页；退出账号：关掉会话页等所有推入页面
+  void _onHub() {
+    _shelf.bind(hub.focus ?? _idle);
+    if (hub.signedIn != _wasSignedIn) {
+      _wasSignedIn = hub.signedIn;
       widget.navKey.currentState?.popUntil((r) => r.isFirst);
     }
   }
@@ -72,8 +77,7 @@ class _FolioShellState extends State<FolioShell> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) _auto.tryJoin();
-    if (state == AppLifecycleState.paused && widget.prefs.autoHide && !chat.call.active) {
+    if (state == AppLifecycleState.paused && widget.prefs.autoHide && hub.callChat == null) {
       widget.navKey.currentState?.popUntil((r) => r.isFirst);
       if (_tab != 0) setState(() => _tab = 0);
     }
@@ -85,12 +89,12 @@ class _FolioShellState extends State<FolioShell> with WidgetsBindingObserver {
     setState(() => _tab = i);
   }
 
-  Future<void> _confirmLeave(BuildContext context) async {
+  Future<void> _confirmSignOut(BuildContext context) async {
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('退出读者圈？'),
-        content: const Text('内存里的所有消息会立即清除，无法恢复。'),
+        title: const Text('退出登录？'),
+        content: const Text('所有圈子会断开，内存里的消息立即清除。圈子列表保留在本机，下次用同样的用户名和密码登录会自动回来。'),
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('取消')),
           TextButton(onPressed: () => Navigator.pop(ctx, true), style: TextButton.styleFrom(foregroundColor: context.pal.bad), child: const Text('退出')),
@@ -99,7 +103,7 @@ class _FolioShellState extends State<FolioShell> with WidgetsBindingObserver {
     );
     if (ok == true) {
       await widget.prefs.setAutoLogin(false);
-      chat.leave();
+      await hub.signOut();
     }
   }
 
@@ -122,7 +126,7 @@ class _FolioShellState extends State<FolioShell> with WidgetsBindingObserver {
             child: DecoratedBox(
               decoration: BoxDecoration(border: Border(top: BorderSide(color: p.line, width: 0.6))),
               child: ListenableBuilder(
-                listenable: chat,
+                listenable: hub,
                 builder: (context, _) => NavigationBar(
                   selectedIndex: _tab,
                   onDestinationSelected: _go,
@@ -130,7 +134,7 @@ class _FolioShellState extends State<FolioShell> with WidgetsBindingObserver {
                   destinations: [
                     _dest(Icons.explore_outlined, Icons.explore_rounded, '发现'),
                     _dest(Icons.collections_bookmark_outlined, Icons.collections_bookmark_rounded, '书架'),
-                    _dest(Icons.mail_outline_rounded, Icons.mail_rounded, '消息', count: chat.entered ? chat.unreadTotal : 0),
+                    _dest(Icons.mail_outline_rounded, Icons.mail_rounded, '消息', count: hub.unreadTotal),
                     _dest(Icons.person_outline_rounded, Icons.person_rounded, '我的'),
                   ],
                 ),

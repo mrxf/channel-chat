@@ -71,6 +71,10 @@ class Prefs extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// 书摊阅读进度：章节序号（不含正文）
+  int bookChapter(String id) => _sp.getInt('bookPos.$id') ?? 0;
+  Future<void> setBookChapter(String id, int ch) => _sp.setInt('bookPos.$id', ch);
+
   Future<void> addHistory(String id) async {
     await _sp.setStringList('history', [id, ...history.where((h) => h != id)].take(30).toList());
     notifyListeners();
@@ -160,6 +164,25 @@ class Prefs extends ChangeNotifier {
   Future<void> setSecret(String v) async {
     try {
       await _secure.write(key: _secretKey, value: v);
+    } catch (_) {}
+  }
+
+  /// 账号、圈子列表等：都存进 Keystore 加密存储
+  Future<String?> secureRead(String key) async {
+    try {
+      return await _secure.read(key: key);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> secureWrite(String key, String? v) async {
+    try {
+      if (v == null) {
+        await _secure.delete(key: key);
+      } else {
+        await _secure.write(key: key, value: v);
+      }
     } catch (_) {}
   }
 

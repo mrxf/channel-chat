@@ -39,6 +39,9 @@ const HARD_QUEUE_BYTES: usize = 72 * 1024 * 1024;
 const PING_INTERVAL: Duration = Duration::from_secs(20);
 const DIRECT: u8 = 0x02;
 const DIRECT_HEAD: usize = 7;
+const ROOMED: u8 = 0x10;
+const ROOMED_HEAD: usize = 33;
+const MAX_SUBS: usize = 16;
 
 #[derive(Serialize, Deserialize, Clone)]
 struct ActionItem {
@@ -399,10 +402,25 @@ fn load_default_actions() -> Vec<ActionItem> {
  *  纯内存房间与连接交换中心（Hub）
  * ================================================================ */
 
-struct ClientEntry {
+/// 一条连接在某个房间里的身份：每个房间单独分配随机 ID，同房间的人看不出他还在哪些别的房间
+#[derive(Clone)]
+struct Sub {
     id_bytes: [u8; 6],
     id_hex: String,
-    room: Option<String>,
+}
+
+fn new_sub() -> Sub {
+    let uuid = Uuid::new_v4();
+    let mut id_bytes = [0u8; 6];
+    id_bytes.copy_from_slice(&uuid.as_bytes()[..6]);
+    Sub { id_hex: hex_encode(&id_bytes), id_bytes }
+}
+
+struct ClientEntry {
+    /// 房间 → 我在该房间的身份（旧协议 join 只保留一个，新协议 sub 可以多个）
+    subs: HashMap<String, Sub>,
+    /// 用过 sub 的新客户端：二进制下发带 [0x10][房间 32B] 前缀
+    multi: bool,
     tx: mpsc::UnboundedSender<Arc<[u8]>>,
     queued_bytes: Arc<AtomicUsize>,
     alive: Arc<AtomicBool>,
@@ -427,6 +445,15 @@ impl ClientEntry {
         }
         true
     }
+
+    /// 只有一个房间时（老客户端）不带 room 的消息默认属于它
+    fn room_of(&self, room: Option<&str>) -> Option<String> {
+        match room {
+            Some(r) => self.subs.contains_key(r).then(|| r.to_string()),
+            None if self.subs.len() == 1 => self.subs.keys().next().cloned(),
+            None => None,
+        }
+    }
 }
 
 struct HubInner {
@@ -450,7 +477,7 @@ impl Hub {
             "name": name,
             "app": "agent-relay",
             "version": 2,
-            "features": ["media", "direct"],
+            "features": ["media", "direct", "multi"],
         })
         .to_string();
         let actions_body = json!({ "actions": actions }).to_string();
@@ -459,7 +486,7 @@ impl Hub {
             "name": name,
             "actions": actions,
             "maxActionLength": MAX_ACTION_LEN,
-            "features": ["media", "direct"],
+            "features": ["media", "direct", "multi"],
             "version": 2,
         })
         .to_string();
@@ -481,15 +508,18 @@ impl Hub {
         (g.clients.len(), g.rooms.len())
     }
 
+    /// 文本帧限速按房间数放宽（每个房间 60 帧 / 5 秒）
+    fn text_limit(&self, conn_num: u64) -> u32 {
+        let g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let n = g.clients.get(&conn_num).map(|c| c.subs.len()).unwrap_or(0).max(1);
+        RATE_MAX_TEXT * n as u32
+    }
+
     fn register_ws<S>(self: &Arc<Self>, reader: WsReader<S>, mut writer: WriteHalf<S>)
     where
         S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
     {
         let conn_num = self.next_id.fetch_add(1, Ordering::Relaxed);
-        let uuid = Uuid::new_v4();
-        let mut id_bytes = [0u8; 6];
-        id_bytes.copy_from_slice(&uuid.as_bytes()[..6]);
-        let id_hex = hex_encode(&id_bytes);
 
         let (tx, mut rx) = mpsc::unbounded_channel::<Arc<[u8]>>();
         let queued_bytes = Arc::new(AtomicUsize::new(self.welcome_frame.len()));
@@ -525,9 +555,8 @@ impl Hub {
         g.clients.insert(
             conn_num,
             ClientEntry {
-                id_bytes,
-                id_hex,
-                room: None,
+                subs: HashMap::new(),
+                multi: false,
                 tx,
                 queued_bytes,
                 alive,
@@ -537,19 +566,21 @@ impl Hub {
         );
     }
 
-    fn leave_room_locked(inner: &mut HubInner, conn_num: u64) {
-        let Some((old_room, peer_id)) = inner
-            .clients
-            .get_mut(&conn_num)
-            .and_then(|c| c.room.take().map(|r| (r, c.id_hex.clone())))
-        else {
+    fn send_json_locked(inner: &HubInner, conn_num: u64, v: serde_json::Value) {
+        if let Some(c) = inner.clients.get(&conn_num) {
+            c.try_enqueue(encode_ws_frame(0x1, v.to_string().as_bytes()), false);
+        }
+    }
+
+    fn leave_one_locked(inner: &mut HubInner, conn_num: u64, room: &str) {
+        let Some(sub) = inner.clients.get_mut(&conn_num).and_then(|c| c.subs.remove(room)) else {
             return;
         };
         let mut remaining_peers = Vec::new();
-        if let Some(list) = inner.rooms.get_mut(&old_room) {
+        if let Some(list) = inner.rooms.get_mut(room) {
             list.retain(|&id| id != conn_num);
             if list.is_empty() {
-                inner.rooms.remove(&old_room);
+                inner.rooms.remove(room);
             } else {
                 remaining_peers = list.clone();
             }
@@ -557,7 +588,8 @@ impl Hub {
         if !remaining_peers.is_empty() {
             let msg = json!({
                 "type": "leave",
-                "id": peer_id,
+                "room": room,
+                "id": sub.id_hex,
                 "count": remaining_peers.len(),
             })
             .to_string();
@@ -565,6 +597,48 @@ impl Hub {
             for pid in remaining_peers {
                 if let Some(p) = inner.clients.get(&pid) {
                     p.try_enqueue(frame.clone(), false);
+                }
+            }
+        }
+    }
+
+    fn leave_room_locked(inner: &mut HubInner, conn_num: u64) {
+        let rooms: Vec<String> = inner
+            .clients
+            .get(&conn_num)
+            .map(|c| c.subs.keys().cloned().collect())
+            .unwrap_or_default();
+        for r in rooms {
+            Self::leave_one_locked(inner, conn_num, &r);
+        }
+    }
+
+    fn join_locked(inner: &mut HubInner, conn_num: u64, room: &str) {
+        if inner.clients.get(&conn_num).is_some_and(|c| c.subs.contains_key(room)) {
+            Self::leave_one_locked(inner, conn_num, room); // 重复订阅 = 重新进入（换新 ID）
+        }
+        let sub = new_sub();
+        let my_id = sub.id_hex.clone();
+        if let Some(c) = inner.clients.get_mut(&conn_num) {
+            c.subs.insert(room.to_string(), sub);
+        } else {
+            return;
+        }
+        let list = inner.rooms.entry(room.to_string()).or_default();
+        if !list.contains(&conn_num) {
+            list.push(conn_num);
+        }
+        let peers = list.clone();
+        let count = peers.len();
+        Self::send_json_locked(inner, conn_num, json!({ "type": "joined", "room": room, "id": my_id, "count": count }));
+        let join_frame = encode_ws_frame(
+            0x1,
+            json!({ "type": "join", "room": room, "id": my_id, "count": count }).to_string().as_bytes(),
+        );
+        for pid in peers {
+            if pid != conn_num {
+                if let Some(p) = inner.clients.get(&pid) {
+                    p.try_enqueue(join_frame.clone(), false);
                 }
             }
         }
@@ -634,138 +708,154 @@ impl Hub {
         let Some(msg_type) = v.get("type").and_then(|t| t.as_str()) else {
             return;
         };
+        let room_arg = v.get("room").and_then(|r| r.as_str());
 
-        if msg_type == "ping" {
-            let pong_frame = encode_ws_frame(0x1, br#"{"type":"pong"}"#);
-            let g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-            if let Some(me) = g.clients.get(&conn_num) {
-                me.try_enqueue(pong_frame, false);
-            }
-            return;
-        }
-
-        if msg_type == "join" {
-            let Some(room) = v.get("room").and_then(|r| r.as_str()) else {
-                return;
-            };
-            if !is_valid_room(room) {
-                return;
-            }
-            let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-            if !g.clients.contains_key(&conn_num) {
-                return;
-            }
-            Self::leave_room_locked(&mut g, conn_num);
-            let list = g.rooms.entry(room.to_string()).or_default();
-            if !list.contains(&conn_num) {
-                list.push(conn_num);
-            }
-            let peers = list.clone();
-            let count = peers.len();
-            let my_id = g.clients[&conn_num].id_hex.clone();
-            g.clients.get_mut(&conn_num).unwrap().room = Some(room.to_string());
-
-            let joined_msg = json!({ "type": "joined", "id": my_id, "count": count }).to_string();
-            let join_msg = json!({ "type": "join", "id": my_id, "count": count }).to_string();
-            let joined_frame = encode_ws_frame(0x1, joined_msg.as_bytes());
-            let join_frame = encode_ws_frame(0x1, join_msg.as_bytes());
-
-            if let Some(me) = g.clients.get(&conn_num) {
-                me.try_enqueue(joined_frame, false);
-            }
-            for pid in peers {
-                if pid != conn_num {
-                    if let Some(p) = g.clients.get(&pid) {
-                        p.try_enqueue(join_frame.clone(), false);
-                    }
+        match msg_type {
+            "ping" => {
+                let pong_frame = encode_ws_frame(0x1, br#"{"type":"pong"}"#);
+                let g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+                if let Some(me) = g.clients.get(&conn_num) {
+                    me.try_enqueue(pong_frame, false);
                 }
             }
-            return;
-        }
-
-        if msg_type == "relay" {
-            let Some(data) = v.get("data").and_then(|d| d.as_str()) else {
-                return;
-            };
-            let to = v.get("to").and_then(|t| t.as_str());
-            let g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-            let Some(me) = g.clients.get(&conn_num) else {
-                return;
-            };
-            let Some(room) = me.room.as_ref() else {
-                return;
-            };
-            let Some(peers) = g.rooms.get(room) else {
-                return;
-            };
-            let out_msg = json!({
-                "type": "relay",
-                "from": me.id_hex,
-                "data": data,
-            })
-            .to_string();
-            let frame = encode_ws_frame(0x1, out_msg.as_bytes());
-
-            if let Some(target_hex) = to {
+            // 旧协议：只在一个房间
+            "join" => {
+                let Some(room) = room_arg.filter(|r| is_valid_room(r)) else {
+                    return;
+                };
+                let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+                let others: Vec<String> = match g.clients.get(&conn_num) {
+                    Some(c) => c.subs.keys().filter(|r| r.as_str() != room).cloned().collect(),
+                    None => return,
+                };
+                for r in others {
+                    Self::leave_one_locked(&mut g, conn_num, &r);
+                }
+                Self::join_locked(&mut g, conn_num, room);
+            }
+            // 新协议：同时在多个房间
+            "sub" => {
+                let Some(room) = room_arg.filter(|r| is_valid_room(r)) else {
+                    return;
+                };
+                let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+                let Some(me) = g.clients.get_mut(&conn_num) else {
+                    return;
+                };
+                me.multi = true;
+                if !me.subs.contains_key(room) && me.subs.len() >= MAX_SUBS {
+                    Self::send_json_locked(&g, conn_num, json!({ "type": "error", "room": room, "code": "too-many-rooms" }));
+                    return;
+                }
+                Self::join_locked(&mut g, conn_num, room);
+            }
+            "unsub" => {
+                let Some(room) = room_arg else {
+                    return;
+                };
+                let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+                Self::leave_one_locked(&mut g, conn_num, room);
+            }
+            "relay" => {
+                let Some(data) = v.get("data").and_then(|d| d.as_str()) else {
+                    return;
+                };
+                let to = v.get("to").and_then(|t| t.as_str());
+                let g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+                let Some(me) = g.clients.get(&conn_num) else {
+                    return;
+                };
+                let Some(room) = me.room_of(room_arg) else {
+                    return;
+                };
+                let my_id = me.subs[&room].id_hex.clone();
+                let Some(peers) = g.rooms.get(&room) else {
+                    return;
+                };
+                let out_msg = json!({
+                    "type": "relay",
+                    "room": room,
+                    "from": my_id,
+                    "data": data,
+                })
+                .to_string();
+                let frame = encode_ws_frame(0x1, out_msg.as_bytes());
                 for &pid in peers {
-                    if let Some(p) = g.clients.get(&pid) {
-                        if p.id_hex == target_hex {
+                    if pid == conn_num {
+                        continue;
+                    }
+                    let Some(p) = g.clients.get(&pid) else {
+                        continue;
+                    };
+                    match to {
+                        Some(target) => {
+                            if p.subs.get(&room).is_some_and(|s| s.id_hex == target) {
+                                p.try_enqueue(frame.clone(), false);
+                            }
+                        }
+                        None => {
                             p.try_enqueue(frame.clone(), false);
                         }
                     }
                 }
-            } else {
-                for &pid in peers {
-                    if pid != conn_num {
-                        if let Some(p) = g.clients.get(&pid) {
-                            p.try_enqueue(frame.clone(), false);
-                        }
-                    }
-                }
             }
+            _ => {}
         }
     }
 
     fn on_binary(&self, conn_num: u64, raw: &[u8]) {
-        if raw.len() > DIRECT_HEAD && raw[0] == DIRECT {
-            let mut target = [0u8; 6];
-            target.copy_from_slice(&raw[1..DIRECT_HEAD]);
-            let frame = encode_ws_frame(0x2, &raw[DIRECT_HEAD..]);
-            let g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-            let Some(room) = g.clients.get(&conn_num).and_then(|c| c.room.as_ref()) else {
-                return;
-            };
-            let Some(peers) = g.rooms.get(room) else {
-                return;
-            };
-            for &pid in peers {
-                if pid != conn_num {
-                    if let Some(p) = g.clients.get(&pid) {
-                        if p.id_bytes == target {
-                            p.try_enqueue(frame.clone(), true);
-                        }
-                    }
-                }
-            }
-            return;
-        }
-
-        let frame = encode_ws_frame(0x2, raw);
+        // [0x10][房间 32B][旧格式帧]：新客户端指明房间
+        let (room_arg, body): (Option<String>, &[u8]) = if raw.len() > ROOMED_HEAD && raw[0] == ROOMED {
+            (Some(hex_encode(&raw[1..ROOMED_HEAD])), &raw[ROOMED_HEAD..])
+        } else {
+            (None, raw)
+        };
         let g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        let Some(room) = g.clients.get(&conn_num).and_then(|c| c.room.as_ref()) else {
+        let Some(me) = g.clients.get(&conn_num) else {
             return;
         };
-        let Some(peers) = g.rooms.get(room) else {
+        let Some(room) = me.room_of(room_arg.as_deref()) else {
             return;
         };
+        let Some(peers) = g.rooms.get(&room) else {
+            return;
+        };
+        let (target, payload): (Option<[u8; 6]>, &[u8]) = if body.len() > DIRECT_HEAD && body[0] == DIRECT {
+            let mut t = [0u8; 6];
+            t.copy_from_slice(&body[1..DIRECT_HEAD]);
+            (Some(t), &body[DIRECT_HEAD..])
+        } else {
+            (None, body)
+        };
+        let plain = encode_ws_frame(0x2, payload);
+        let mut tagged_payload = Vec::with_capacity(ROOMED_HEAD + payload.len());
+        tagged_payload.push(ROOMED);
+        tagged_payload.extend_from_slice(&raw_room_bytes(&room));
+        tagged_payload.extend_from_slice(payload);
+        let tagged = encode_ws_frame(0x2, &tagged_payload);
         for &pid in peers {
-            if pid != conn_num {
-                if let Some(p) = g.clients.get(&pid) {
-                    p.try_enqueue(frame.clone(), true);
+            if pid == conn_num {
+                continue;
+            }
+            let Some(p) = g.clients.get(&pid) else {
+                continue;
+            };
+            if let Some(t) = target {
+                if !p.subs.get(&room).is_some_and(|s| s.id_bytes == t) {
+                    continue;
                 }
             }
+            p.try_enqueue(if p.multi { tagged.clone() } else { plain.clone() }, true);
         }
     }
+}
+
+fn raw_room_bytes(room: &str) -> [u8; 32] {
+    let mut out = [0u8; 32];
+    for (i, b) in out.iter_mut().enumerate() {
+        *b = u8::from_str_radix(&room[i * 2..i * 2 + 2], 16).unwrap_or(0);
+    }
+    out
 }
 
 fn is_valid_room(s: &str) -> bool {
@@ -1087,7 +1177,7 @@ fn dispatch_msg(
     }
 
     *rate_n = rate_n.saturating_add(1);
-    if *rate_n > RATE_MAX_TEXT {
+    if *rate_n > hub.text_limit(conn_num) {
         return true;
     }
     let Ok(text) = std::str::from_utf8(raw) else {
@@ -1368,6 +1458,89 @@ mod tests {
             assert_eq!(ml["id"], id2);
             assert_eq!(ml["count"], 1);
 
+            hub.shutdown_all();
+        });
+    }
+
+    #[test]
+    fn test_multi_room_sub_isolated_ids_and_binary_tagging() {
+        use tokio::io::{duplex, DuplexStream};
+
+        tauri::async_runtime::block_on(async {
+            let hub = Arc::new(Hub::new("multi".into()));
+            let pipe = |h: Arc<Hub>| -> DuplexStream {
+                let (client, server) = duplex(64 * 1024);
+                tauri::async_runtime::spawn(async move { handle_stream(server, h).await });
+                client
+            };
+            async fn connect(s: DuplexStream) -> (WsReader<DuplexStream>, WriteHalf<DuplexStream>) {
+                let (mut rd, mut wr) = split(s);
+                let req = "GET /ws HTTP/1.1\r\nHost: x\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n";
+                wr.write_all(req.as_bytes()).await.unwrap();
+                let (_, leftover) = read_http_head(&mut rd).await.unwrap();
+                let mut r = WsReader { rd, buf: leftover, pos: 0 };
+                let (_, _, w) = r.next_frame().await.unwrap();
+                let welcome: serde_json::Value = serde_json::from_slice(&w).unwrap();
+                assert!(welcome["features"].as_array().unwrap().iter().any(|f| f == "multi"));
+                (r, wr)
+            }
+            async fn next_json(r: &mut WsReader<DuplexStream>) -> serde_json::Value {
+                let (_, _, b) = r.next_frame().await.unwrap();
+                serde_json::from_slice(&b).unwrap()
+            }
+            let (ra, rb) = ("a".repeat(64), "b".repeat(64));
+            let (mut rm, mut wm) = connect(pipe(hub.clone())).await;
+            let (mut rl, mut wl) = connect(pipe(hub.clone())).await;
+
+            for room in [&ra, &rb] {
+                let m = json!({ "type": "sub", "room": room }).to_string();
+                wm.write_all(&make_masked_client_frame(0x1, m.as_bytes())).await.unwrap();
+            }
+            let ja = next_json(&mut rm).await;
+            let jb = next_json(&mut rm).await;
+            assert_eq!(ja["room"], ra.as_str());
+            assert_ne!(ja["id"], jb["id"]); // 每个房间不同 ID
+
+            // 老客户端只进房间 a
+            let j = json!({ "type": "join", "room": ra }).to_string();
+            wl.write_all(&make_masked_client_frame(0x1, j.as_bytes())).await.unwrap();
+            let jl = next_json(&mut rl).await;
+            assert_eq!(jl["type"], "joined");
+            let join_ev = next_json(&mut rm).await;
+            assert_eq!(join_ev["type"], "join");
+            assert_eq!(join_ev["room"], ra.as_str());
+
+            // 新客户端在房间 b 广播：老客户端（只在 a）收不到；在房间 a 广播：收到
+            for (room, data) in [(&rb, "to-b"), (&ra, "to-a")] {
+                let m = json!({ "type": "relay", "room": room, "data": data }).to_string();
+                wm.write_all(&make_masked_client_frame(0x1, m.as_bytes())).await.unwrap();
+            }
+            let got = next_json(&mut rl).await;
+            assert_eq!(got["data"], "to-a");
+            assert_eq!(got["from"], ja["id"]);
+
+            // 老客户端发二进制 → 新客户端收到带 [0x10][房间] 前缀
+            wl.write_all(&make_masked_client_frame(0x2, b"\xBBchunk")).await.unwrap();
+            let (_, op, bin) = rm.next_frame().await.unwrap();
+            assert_eq!(op, 0x2);
+            assert_eq!(bin[0], ROOMED);
+            assert_eq!(&bin[1..ROOMED_HEAD], &raw_room_bytes(&ra)[..]);
+            assert_eq!(&bin[ROOMED_HEAD..], b"\xBBchunk");
+
+            // 新客户端指定房间 a 发二进制 → 老客户端收到去掉前缀的原始分块
+            let mut pkt = vec![ROOMED];
+            pkt.extend_from_slice(&raw_room_bytes(&ra));
+            pkt.extend_from_slice(b"\xCCdata");
+            wm.write_all(&make_masked_client_frame(0x2, &pkt)).await.unwrap();
+            let (_, _, bin2) = rl.next_frame().await.unwrap();
+            assert_eq!(&bin2[..], b"\xCCdata");
+
+            // 退出房间 a：老客户端收到 leave
+            let u = json!({ "type": "unsub", "room": ra }).to_string();
+            wm.write_all(&make_masked_client_frame(0x1, u.as_bytes())).await.unwrap();
+            let lv = next_json(&mut rl).await;
+            assert_eq!(lv["type"], "leave");
+            assert_eq!(lv["id"], ja["id"]);
             hub.shutdown_all();
         });
     }

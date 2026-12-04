@@ -4,7 +4,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
-import '../chat/chat_controller.dart';
+import '../circle/circle_hub.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
 
@@ -91,19 +91,19 @@ class RouteDepth extends NavigatorObserver {
 
 /// 同步 chat 的未读数到 [unreadCount]
 class UnreadHub {
-  UnreadHub(this.chat) {
-    chat.addListener(_sync);
+  UnreadHub(this.hub) {
+    hub.addListener(_sync);
     _sync();
   }
-  final ChatController chat;
-  void _sync() => unreadCount.value = chat.entered ? chat.unreadTotal : 0;
-  void dispose() => chat.removeListener(_sync);
+  final CircleHub hub;
+  void _sync() => unreadCount.value = hub.unreadTotal;
+  void dispose() => hub.removeListener(_sync);
 }
 
 /// 不在首页、也不在会话页时，底部浮出「N 条新消息」胶囊，点一下直达消息页
 class NewMessagePill extends StatefulWidget {
-  const NewMessagePill({super.key, required this.chat, required this.depth});
-  final ChatController chat;
+  const NewMessagePill({super.key, required this.hub, required this.depth});
+  final CircleHub hub;
   final ValueNotifier<int> depth;
   @override
   State<NewMessagePill> createState() => _NewMessagePillState();
@@ -129,7 +129,7 @@ class _NewMessagePillState extends State<NewMessagePill> with SingleTickerProvid
     _last = n;
   }
 
-  bool get _visible => unreadCount.value > 0 && widget.depth.value > 1 && !widget.chat.viewing;
+  bool get _visible => unreadCount.value > 0 && widget.depth.value > 1 && !widget.hub.circles.any((c) => c.chat.viewing);
 
   @override
   void dispose() {
@@ -141,9 +141,9 @@ class _NewMessagePillState extends State<NewMessagePill> with SingleTickerProvid
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
-      listenable: Listenable.merge([unreadCount, widget.depth, widget.chat]),
+      listenable: Listenable.merge([unreadCount, widget.depth, widget.hub]),
       builder: (context, _) {
-        final show = _visible && !widget.chat.call.active;
+        final show = _visible && widget.hub.callChat == null;
         final n = unreadCount.value;
         final p = context.pal;
         return Positioned(

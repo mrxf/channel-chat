@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'chat/chat_controller.dart';
+import 'circle/circle_hub.dart';
 import 'core/native.dart';
 import 'core/prefs.dart';
 import 'folio/shell.dart';
@@ -26,7 +27,9 @@ class AgentApp extends StatefulWidget {
 }
 
 class _AgentAppState extends State<AgentApp> {
-  late final chat = ChatController(widget.prefs);
+  late final hub = CircleHub(widget.prefs)..restore();
+  // 通话浮层需要一个控制器：没有任何圈子时用这个空闲的（永远不会有通话）
+  late final _idle = ChatController(widget.prefs, host: hub);
   final _nav = GlobalKey<NavigatorState>();
   final _depth = RouteDepth();
   late final UnreadHub _hub;
@@ -34,13 +37,14 @@ class _AgentAppState extends State<AgentApp> {
   @override
   void initState() {
     super.initState();
-    _hub = UnreadHub(chat);
+    _hub = UnreadHub(hub);
   }
 
   @override
   void dispose() {
     _hub.dispose();
-    chat.dispose();
+    hub.dispose();
+    _idle.dispose();
     super.dispose();
   }
 
@@ -61,13 +65,22 @@ class _AgentAppState extends State<AgentApp> {
           OverlayEntry(
             builder: (context) => Stack(children: [
               child!,
-              NewMessagePill(chat: chat, depth: _depth.depth),
-              CallFullOverlay(chat: chat, onToggleCam: chat.toggleCallCam),
-              _GlobalCallBanner(chat: chat),
+              NewMessagePill(hub: hub, depth: _depth.depth),
+              // 通话跟随正在通话的那个圈子
+              ListenableBuilder(
+                listenable: hub,
+                builder: (context, _) {
+                  final chat = hub.callChat ?? hub.focus ?? _idle;
+                  return Positioned.fill(child: Stack(children: [
+                    CallFullOverlay(key: ObjectKey(chat), chat: chat, onToggleCam: chat.toggleCallCam),
+                    _GlobalCallBanner(key: ObjectKey(chat), chat: chat),
+                  ]));
+                },
+              ),
             ]),
           ),
         ]),
-        home: FolioShell(chat: chat, prefs: widget.prefs, navKey: _nav),
+        home: FolioShell(hub: hub, prefs: widget.prefs, navKey: _nav),
       ),
     );
   }
@@ -75,7 +88,7 @@ class _AgentAppState extends State<AgentApp> {
 
 /// 不在会话页时（例如正在看文章），来电与收起的通话以顶部横幅形式出现
 class _GlobalCallBanner extends StatelessWidget {
-  const _GlobalCallBanner({required this.chat});
+  const _GlobalCallBanner({super.key, required this.chat});
   final ChatController chat;
   @override
   Widget build(BuildContext context) => ListenableBuilder(

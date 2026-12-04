@@ -1,11 +1,11 @@
-// 登录页：服务器（实时在线检测 + 局域网发现）、显示名称、会话口令
+// 登录页：服务器（实时在线检测 + 局域网发现）+ 用户名 + 密码。
+// 没有注册：同一服务器上，用户名和密码在本机派生出账号（5 位用户 ID），任何设备输入同样的组合就是同一个人
 import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
-import '../chat/chat_controller.dart';
-import '../core/crypto.dart';
+import '../circle/circle_hub.dart';
 import '../core/native.dart';
 import '../core/net.dart';
 import '../core/prefs.dart';
@@ -16,8 +16,8 @@ import 'widgets.dart';
 enum _Phase { idle, deriving, connecting }
 
 class LoginPage extends StatefulWidget {
-  const LoginPage({super.key, required this.chat, required this.prefs});
-  final ChatController chat;
+  const LoginPage({super.key, required this.hub, required this.prefs});
+  final CircleHub hub;
   final Prefs prefs;
   @override
   State<LoginPage> createState() => _LoginPageState();
@@ -29,8 +29,6 @@ class _LoginPageState extends State<LoginPage> {
   final _pass = TextEditingController();
   final _passFocus = FocusNode();
   bool _obscure = true;
-  bool _remember = true;
-  String? _savedKey;
   _Phase _phase = _Phase.idle;
   String? _error;
 
@@ -41,7 +39,6 @@ class _LoginPageState extends State<LoginPage> {
   Timer? _probeTimer;
   bool _scanning = false;
   List<FoundServer> _found = [];
-  String _passHint = '';
 
   Prefs get prefs => widget.prefs;
 
@@ -50,16 +47,11 @@ class _LoginPageState extends State<LoginPage> {
     super.initState();
     _server.text = prefs.server;
     _name.text = prefs.name;
-    _remember = prefs.rememberKey;
     _server.addListener(_onServerChanged);
     _init();
   }
 
   Future<void> _init() async {
-    if (_remember) {
-      _savedKey = await prefs.getSecret();
-      if (_savedKey != null && _pass.text.isEmpty && mounted) setState(() => _pass.text = _savedKey!);
-    }
     final saved = _server.text.trim();
     if (saved.isEmpty) _setHint('正在搜索局域网…');
     final results = await Future.wait([discoverMdns(), saved.isNotEmpty ? _check(saved) : Future.value(false)]);
@@ -195,17 +187,6 @@ class _LoginPageState extends State<LoginPage> {
     _server.text = url;
   }
 
-  Future<void> _generate() async {
-    final k = generateKey();
-    setState(() {
-      _pass.text = k;
-      _obscure = false;
-    });
-    await Clipboard.setData(ClipboardData(text: k));
-    HapticFeedback.lightImpact();
-    setState(() => _passHint = '已生成并复制，发给对方即可');
-  }
-
   Future<void> _submit() async {
     if (_phase != _Phase.idle) return;
     FocusScope.of(context).unfocus();
@@ -217,34 +198,25 @@ class _LoginPageState extends State<LoginPage> {
     } on FormatException catch (e) {
       return setState(() => _error = e.message);
     }
-    if (name.isEmpty) return setState(() => _error = '请填写显示名称');
-    if (pass.length < 4) return setState(() => _error = '邀请码至少 4 位');
+    if (name.isEmpty) return setState(() => _error = '请填写用户名');
+    if (name.length < 2) return setState(() => _error = '用户名至少 2 个字符');
+    if (pass.length < 6) return setState(() => _error = '密码至少 6 位');
 
-    // 新消息通知和后台保持在线的常驻通知都需要通知权限（Android 13+）；先完成授权，避免与进房后的后台引导弹窗重叠
+    // 新消息通知和后台保持在线的常驻通知都需要通知权限（Android 13+）
     if (prefs.notify || prefs.keepAlive) await Native.requestNotifyPermission();
     if (!mounted) return;
-    setState(() => _phase = _Phase.deriving);
-    // scrypt 在后台 isolate 里跑；派生完成后才开始连接
-    final sub = widget.chat.addListener;
-    void onChat() {
-      if (mounted && widget.chat.session != null && _phase == _Phase.deriving) setState(() => _phase = _Phase.connecting);
-    }
-
-    sub(onChat);
+    setState(() => _phase = _Phase.connecting);
     try {
-      await widget.chat.join(server: _server.text, displayName: name.length > 24 ? name.substring(0, 24) : name, pass: pass);
-      if (_remember && pass != _savedKey) {
-        await prefs.setSecret(pass);
-      } else if (!_remember) {
-        await prefs.deleteSecret();
-      }
-      await prefs.rememberLogin(name, _server.text.trim());
-      await prefs.setAutoLogin(_remember);
+      if (await checkServer(_server.text.trim()) == null) throw Exception('无法连接到这个服务器');
+      if (!mounted) return;
+      setState(() => _phase = _Phase.deriving);
+      await widget.hub.signIn(server: _server.text.trim(), username: name, password: pass);
+      await prefs.setAutoLogin(true);
       HapticFeedback.mediumImpact();
+      if (mounted) Navigator.of(context).maybePop();
     } catch (e) {
       if (mounted) setState(() => _error = e.toString().replaceFirst('Exception: ', ''));
     } finally {
-      widget.chat.removeListener(onChat);
       if (mounted) setState(() => _phase = _Phase.idle);
     }
   }
@@ -281,9 +253,9 @@ class _LoginPageState extends State<LoginPage> {
                       ),
                     ),
                     const SizedBox(height: 22),
-                    Text('加入读者圈', style: TextStyle(fontFamily: serifFamily, fontSize: 30, height: 1.15, color: p.text, fontWeight: FontWeight.w700)),
+                    Text('登录读者圈', style: TextStyle(fontFamily: serifFamily, fontSize: 30, height: 1.15, color: p.text, fontWeight: FontWeight.w700)),
                     const SizedBox(height: 8),
-                    Text('和身边的读者交流文章、互发私信。', style: TextStyle(color: p.muted, fontSize: 15, height: 1.5)),
+                    Text('不用注册：同一个服务器上，用户名和密码就是你的账号。', style: TextStyle(color: p.muted, fontSize: 15, height: 1.5)),
                     const SizedBox(height: 32),
                     _label('圈子地址', p),
                     TextField(
@@ -324,18 +296,19 @@ class _LoginPageState extends State<LoginPage> {
                         ),
                       ),
                     ),
-                    _label('昵称', p),
+                    _label('用户名', p),
                     TextField(
                       controller: _name,
                       enabled: !busy,
-                      maxLength: 24,
+                      maxLength: 32,
+                      autocorrect: false,
                       textInputAction: TextInputAction.next,
-                      autofillHints: const [AutofillHints.nickname],
-                      decoration: const InputDecoration(hintText: '其他读者看到的名字', counterText: ''),
+                      autofillHints: const [AutofillHints.username],
+                      decoration: const InputDecoration(hintText: '不区分大小写，别人看不到', counterText: ''),
                       onSubmitted: (_) => _passFocus.requestFocus(),
                     ),
                     const SizedBox(height: 18),
-                    _label('邀请码', p),
+                    _label('密码', p),
                     TextField(
                       controller: _pass,
                       focusNode: _passFocus,
@@ -344,39 +317,18 @@ class _LoginPageState extends State<LoginPage> {
                       autocorrect: false,
                       enableSuggestions: false,
                       keyboardType: TextInputType.visiblePassword,
+                      autofillHints: const [AutofillHints.password],
                       textInputAction: TextInputAction.go,
                       style: const TextStyle(fontFamily: monoFamily, fontSize: 15, letterSpacing: 0.5),
                       onSubmitted: (_) => _submit(),
                       decoration: InputDecoration(
-                        hintText: '圈主提供的邀请码',
+                        hintText: '至少 6 位，忘记就找不回',
                         hintStyle: TextStyle(fontFamily: null, letterSpacing: 0, color: p.muted.withValues(alpha: 0.8)),
-                        suffixIcon: Row(mainAxisSize: MainAxisSize.min, children: [
-                          IconButton(
-                            onPressed: () => setState(() => _obscure = !_obscure),
-                            icon: Icon(_obscure ? Icons.visibility_outlined : Icons.visibility_off_outlined, color: p.muted, size: 21),
-                          ),
-                          Padding(
-                            padding: const EdgeInsets.only(right: 6),
-                            child: TextButton(
-                              onPressed: busy ? null : _generate,
-                              style: TextButton.styleFrom(foregroundColor: p.text, visualDensity: VisualDensity.compact),
-                              child: const Text('生成'),
-                            ),
-                          ),
-                        ]),
+                        suffixIcon: IconButton(
+                          onPressed: () => setState(() => _obscure = !_obscure),
+                          icon: Icon(_obscure ? Icons.visibility_outlined : Icons.visibility_off_outlined, color: p.muted, size: 21),
+                        ),
                       ),
-                    ),
-                    _hintRow(Text(_passHint, style: TextStyle(color: p.good, fontSize: 12.5))),
-                    _RememberRow(
-                      value: _remember,
-                      onChanged: (v) async {
-                        setState(() => _remember = v);
-                        await prefs.setRememberKey(v);
-                        if (!v && _savedKey != null) {
-                          _savedKey = null;
-                          setState(() => _passHint = '');
-                        }
-                      },
                     ),
                     const SizedBox(height: 20),
                     AnimatedSwitcher(
@@ -403,9 +355,9 @@ class _LoginPageState extends State<LoginPage> {
                             ? Row(key: ValueKey(_phase), mainAxisSize: MainAxisSize.min, children: [
                                 SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: p.muted)),
                                 const SizedBox(width: 12),
-                                Text(_phase == _Phase.deriving ? '正在派生密钥…' : '正在连接…', style: TextStyle(color: p.muted)),
+                                Text(_phase == _Phase.deriving ? '正在生成账号密钥…' : '正在检测服务器…', style: TextStyle(color: p.muted)),
                               ])
-                            : const Text('继续', key: ValueKey('go')),
+                            : const Text('登录', key: ValueKey('go')),
                       ),
                     ),
                     const SizedBox(height: 28),
@@ -414,7 +366,7 @@ class _LoginPageState extends State<LoginPage> {
                       const SizedBox(width: 8),
                       Expanded(
                         child: Text(
-                          '邀请码只保存在这台设备上。',
+                          '服务器不保存任何账号。密码不会上传也不会保存，本机只留加密后的账号密钥；换设备输入同样的用户名和密码即可。',
                           style: TextStyle(color: p.muted, fontSize: 12, height: 1.6),
                         ),
                       ),
@@ -437,32 +389,4 @@ class _LoginPageState extends State<LoginPage> {
       );
 
   Widget _hintRow(Widget child) => Padding(padding: const EdgeInsets.fromLTRB(4, 7, 4, 11), child: SizedBox(height: 17, child: child));
-}
-
-class _RememberRow extends StatelessWidget {
-  const _RememberRow({required this.value, required this.onChanged});
-  final bool value;
-  final ValueChanged<bool> onChanged;
-
-  @override
-  Widget build(BuildContext context) {
-    final p = context.pal;
-    return InkWell(
-      borderRadius: BorderRadius.circular(12),
-      onTap: () => onChanged(!value),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
-        child: Row(children: [
-          Expanded(
-            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text('记住邀请码', style: TextStyle(fontSize: 14.5, color: p.text)),
-              const SizedBox(height: 2),
-              Text('使用系统密钥库加密保存，只能在这台手机上解开', style: TextStyle(fontSize: 12, color: p.muted)),
-            ]),
-          ),
-          Switch(value: value, onChanged: onChanged),
-        ]),
-      ),
-    );
-  }
 }

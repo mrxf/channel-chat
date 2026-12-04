@@ -17,6 +17,7 @@ import 'package:video_player/video_player.dart';
 import '../core/call_engine.dart';
 import '../core/crypto.dart';
 import '../core/media.dart';
+import '../core/mux.dart';
 import '../core/native.dart';
 import '../core/net.dart';
 import '../core/prefs.dart';
@@ -35,8 +36,26 @@ final _thumbRe = RegExp(r'^data:image/jpeg;base64,[A-Za-z0-9+/=]+$');
 
 enum ConnState { idle, connecting, online, reconnecting }
 
+/// 书摊（lib/shelf/shelf_hub.dart）挂在聊天协议上的钩子
+abstract class ShelfHook {
+  void onJoined();
+  void onHello(String conn);
+  void onShelfMessage(Member p, String conn, Map<String, dynamic> m);
+}
+
+const _shelfTypes = {'shelf', 'bget', 'bpart', 'bnak', 'brevoke'};
+
+/// 多圈子模式下由 CircleHub 实现：通知、常驻服务、通话占线由它统一管理
+abstract class CircleHost {
+  void unreadChanged(ChatController c, {required bool arrived});
+  void syncKeepAlive();
+  void incomingRing(ChatController c);
+  bool callBusyElsewhere(ChatController c);
+  void circleNameLearned(ChatController c);
+}
+
 class ChatController extends ChangeNotifier with WidgetsBindingObserver {
-  ChatController(this.prefs) {
+  ChatController(this.prefs, {this.host, this.muxScope = ''}) {
     WidgetsBinding.instance.addObserver(this);
     prefs.addListener(_onPrefsChanged);
     _netSub = Native.networkChanges.listen((_) => _onNetworkChanged());
@@ -49,9 +68,11 @@ class ChatController extends ChangeNotifier with WidgetsBindingObserver {
         return _send({...payload, 'dm': p.cid}, p.conn);
       },
       getIceServers: () => parseIceServers(prefs.iceServers),
+      busyElsewhere: () => host?.callBusyElsewhere(this) ?? false,
       defaultEarpiece: () => prefs.voiceEarpiece,
       onIncomingRing: () {
         if (prefs.haptics) HapticFeedback.heavyImpact();
+        if (host != null) return host!.incomingRing(this);
         if (!_foreground && prefs.notify) {
           Native.notify('你有一条新的互动提醒', count: 1);
         }
@@ -73,7 +94,31 @@ class ChatController extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   final Prefs prefs;
+  final CircleHost? host;
+  final String muxScope;
   late final CallEngine call;
+
+  /// 圈子名：本地保存，并在 hello / hi 里同步给圈内其他人（不经服务器明文）
+  String circleName = '';
+
+  /// 改本圈昵称：之后每条消息都带新名字，再广播一次 hi 让在线的人立即刷新
+  void setNickname(String n) {
+    n = n.trim();
+    if (n.isEmpty || n == name) return;
+    name = n;
+    if (entered) _send({'t': 'hi', 'caps': _caps, 'v': appVersion, if (circleName.isNotEmpty) 'cn': circleName});
+    notifyListeners();
+  }
+
+  void setCircleName(String n) {
+    circleName = n.trim().length > 24 ? n.trim().substring(0, 24) : n.trim();
+    if (entered && circleName.isNotEmpty) _send({'t': 'hi', 'caps': _caps, 'v': appVersion, 'cn': circleName});
+    notifyListeners();
+  }
+  ShelfHook? shelf;
+
+  /// 书摊消息：广播或定向发给某个连接（不带 dm 字段，旧版客户端会忽略未知类型）
+  bool sendShelf(Map<String, dynamic> obj, [String? to]) => _send(obj, to);
 
   // 会话
   String name = '';
@@ -81,7 +126,7 @@ class ChatController extends ChangeNotifier with WidgetsBindingObserver {
   Session? session;
   Uri? wsUrl;
   String serverName = '';
-  WebSocket? _ws;
+  RoomSocket? _ws;
   String? myId;
   bool entered = false;
   ConnState conn = ConnState.idle;
@@ -145,12 +190,13 @@ class ChatController extends ChangeNotifier with WidgetsBindingObserver {
    *  进入 / 离开
    * ================================================================ */
 
-  Future<void> join({required String server, required String displayName, required String pass}) async {
+  /// [deriveCid]：多圈子模式按账号派生本圈成员 ID（同账号重连 / 换设备身份不变，跨圈子不可关联）
+  Future<void> join({required String server, required String displayName, required String pass, String Function(String roomId)? deriveCid}) async {
     final url = toWsUrl(server);
     name = displayName;
-    cid = randomId();
     wsUrl = url;
     session = await deriveSession(pass);
+    cid = deriveCid?.call(session!.roomId) ?? randomId();
     try {
       await _open(first: true);
     } catch (e) {
@@ -194,9 +240,11 @@ class ChatController extends ChangeNotifier with WidgetsBindingObserver {
     }
     _seen.clear();
     _compacted.clear();
-    MemoryMediaServer.instance.clear();
-    _notifiedCount = 0;
-    Native.clearNotifications();
+    if (host == null) {
+      MemoryMediaServer.instance.clear();
+      _notifiedCount = 0;
+      Native.clearNotifications();
+    }
     ws?.close();
     notifyListeners();
   }
@@ -219,6 +267,7 @@ class ChatController extends ChangeNotifier with WidgetsBindingObserver {
 
   void _onPrefsChanged() {
     _syncKeepAlive();
+    if (host != null) return;
     if (!prefs.notify && _notifiedCount > 0) {
       _notifiedCount = 0;
       Native.clearNotifications();
@@ -228,6 +277,7 @@ class ChatController extends ChangeNotifier with WidgetsBindingObserver {
   /// 后台保持在线：进入会话后启动 Android 前台服务，常驻通知显示连接状态；退出会话或关闭开关时停止。
   /// 没有它，App 切到后台或锁屏后进程会被系统冻结，回不了心跳，服务器随即断开连接（见 KeepAliveService.kt）
   void _syncKeepAlive() {
+    if (host != null) return host!.syncKeepAlive();
     final text = !entered || session == null || !prefs.keepAlive
         ? null
         : conn == ConnState.online
@@ -257,9 +307,11 @@ class ChatController extends ChangeNotifier with WidgetsBindingObserver {
       Native.cancelVoiceRecord();
     } else {
       if (entered && _ticker == null) _startTicker();
-      _notifiedCount = 0;
-      _lastNotify = DateTime.fromMillisecondsSinceEpoch(0);
-      Native.clearNotifications();
+      if (host == null) {
+        _notifiedCount = 0;
+        _lastNotify = DateTime.fromMillisecondsSinceEpoch(0);
+        Native.clearNotifications();
+      }
       _recoverConnection();
     }
     notifyListeners();
@@ -290,7 +342,7 @@ class ChatController extends ChangeNotifier with WidgetsBindingObserver {
     _probeWs(ws);
   }
 
-  void _probeWs(WebSocket ws) {
+  void _probeWs(RoomSocket ws) {
     _probeTimer?.cancel();
     try {
       ws.pingInterval = _pingProbe;
@@ -334,9 +386,9 @@ class ChatController extends ChangeNotifier with WidgetsBindingObserver {
     prev?.close().catchError((_) {});
     conn = first ? ConnState.connecting : ConnState.reconnecting;
     notifyListeners();
-    WebSocket ws;
+    RoomSocket ws;
     try {
-      ws = await WebSocket.connect(wsUrl.toString()).timeout(const Duration(seconds: 6));
+      ws = await RoomSocket.connect(wsUrl!, scope: muxScope).timeout(const Duration(seconds: 6));
     } catch (_) {
       if (first) throw Exception('无法连接服务器');
       if (gen == _gen && entered && session != null) _scheduleReconnect();
@@ -380,7 +432,7 @@ class ChatController extends ChangeNotifier with WidgetsBindingObserver {
     });
   }
 
-  void _onClosed(WebSocket ws) {
+  void _onClosed(RoomSocket ws) {
     if (_ws != ws || session == null || !entered) return;
     _ws = null;
     _probeTimer?.cancel();
@@ -390,7 +442,7 @@ class ChatController extends ChangeNotifier with WidgetsBindingObserver {
     notifyListeners();
   }
 
-  void _onData(WebSocket ws, dynamic data) {
+  void _onData(RoomSocket ws, dynamic data) {
     if (_ws != ws) return;
     if (data is List<int>) {
       _onChunk(data is Uint8List ? data : Uint8List.fromList(data));
@@ -417,7 +469,8 @@ class ChatController extends ChangeNotifier with WidgetsBindingObserver {
         _retry = 0;
         _markAllOffline();
         _updateCount(m['count']);
-        _send({'t': 'hello', 'caps': _caps, 'v': appVersion});
+        _send({'t': 'hello', 'caps': _caps, 'v': appVersion, if (circleName.isNotEmpty) 'cn': circleName});
+        shelf?.onJoined();
         // 重连后几秒内没回来的人视为已离线：不再等他们的旧消息回执
         Timer(const Duration(seconds: 5), () {
           for (final p in members.values.toList()) {
@@ -687,12 +740,22 @@ class ChatController extends ChangeNotifier with WidgetsBindingObserver {
     final b = _bindMember(from, m);
     final p = b.p;
     final conv = m['dm'] != null ? dmConv(p.cid) : group;
+    if (_shelfTypes.contains(m['t'])) {
+      if (m['dm'] == null) shelf?.onShelfMessage(p, from, m);
+      return;
+    }
     switch (m['t']) {
       case 'hello':
       case 'hi':
         _checkPeerVersion(p, m);
+        final cn = m['cn'];
+        if (circleName.isEmpty && cn is String && cn.trim().isNotEmpty) {
+          circleName = cn.trim().length > 24 ? cn.trim().substring(0, 24) : cn.trim();
+          host?.circleNameLearned(this);
+        }
         if (m['t'] == 'hello') {
-          _send({'t': 'hi', 'cfg': cfg.toJson(), 'caps': _caps, 'v': appVersion}, from);
+          _send({'t': 'hi', 'cfg': cfg.toJson(), 'caps': _caps, 'v': appVersion, if (circleName.isNotEmpty) 'cn': circleName}, from);
+          shelf?.onHello(from);
           if (!b.isNew) _resendAcked(p, from);
         } else {
           if (!_cfgTouched && m['cfg'] is Map) {
@@ -1024,6 +1087,7 @@ class ChatController extends ChangeNotifier with WidgetsBindingObserver {
   ///   - 间隔超过 8 秒触发响铃/震动/横幅提醒；
   ///   - 8 秒节流窗口内连续到达或后台焚毁部分消息时，静默刷新锁屏文案与角标数字，避免连响打扰。
   void _updateUnread({required bool arrived}) {
+    if (host != null) return host!.unreadChanged(this, arrived: arrived);
     final count = unreadTotal;
     if (_foreground || !prefs.notify || count == 0) {
       if (_notifiedCount > 0) {

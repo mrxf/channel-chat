@@ -34,6 +34,7 @@ class CallEngine extends ChangeNotifier {
     required this.sendSignal,
     required this.getIceServers,
     required this.defaultEarpiece,
+    this.busyElsewhere,
     this.onIncomingRing,
     this.onError,
     this.onEnded,
@@ -42,6 +43,8 @@ class CallEngine extends ChangeNotifier {
   final bool Function(String peerCid, Map<String, dynamic> payload) sendSignal;
   final List<Map<String, dynamic>> Function() getIceServers;
   final bool Function() defaultEarpiece;
+  /// 别的圈子正在通话：新来电直接回占线
+  final bool Function()? busyElsewhere;
   final VoidCallback? onIncomingRing;
   final void Function(String message)? onError;
   final void Function(String reason, int durationSec)? onEnded;
@@ -461,7 +464,7 @@ class CallEngine extends ChangeNotifier {
         } catch (_) {}
         return;
       }
-      if (phase != CallPhase.idle) {
+      if (phase != CallPhase.idle || (busyElsewhere?.call() ?? false)) {
         if (callId != id) {
           sendSignal(fromCid, {'t': 'call', 'callId': id, 'op': 'hangup', 'reason': 'busy'});
         }

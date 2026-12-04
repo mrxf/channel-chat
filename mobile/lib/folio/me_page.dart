@@ -2,28 +2,29 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
-import '../chat/chat_controller.dart';
+import '../circle/circle_hub.dart';
 import '../core/prefs.dart';
 import '../core/version.dart';
-import '../ui/settings_page.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
 import 'common.dart';
 
 class MePage extends StatelessWidget {
-  const MePage({super.key, required this.chat, required this.prefs, required this.onLeave, required this.onOpenInbox});
-  final ChatController chat;
+  const MePage({super.key, required this.hub, required this.prefs, required this.onSignOut, required this.onOpenInbox});
+  final CircleHub hub;
   final Prefs prefs;
-  final Future<void> Function(BuildContext) onLeave;
+  final Future<void> Function(BuildContext) onSignOut;
   final VoidCallback onOpenInbox;
 
   @override
   Widget build(BuildContext context) {
     final p = context.pal;
     return ListenableBuilder(
-      listenable: Listenable.merge([prefs, chat]),
+      listenable: Listenable.merge([prefs, hub]),
       builder: (context, _) {
-        final name = chat.entered ? chat.name : (prefs.name.isNotEmpty ? prefs.name : '读者');
+        final acc = hub.account;
+        final name = acc?.username ?? '读者';
+        final live = hub.circles.where((c) => c.online).length;
         final minutes = prefs.history.length * 6;
         return ListView(
           physics: const BouncingScrollPhysics(),
@@ -44,11 +45,13 @@ class MePage extends StatelessWidget {
                     Text(name, style: TextStyle(fontSize: 21, fontWeight: FontWeight.w700, color: p.text)),
                     const SizedBox(height: 4),
                     Row(children: [
-                      if (chat.entered) ...[
-                        StatusDot(color: chat.conn == ConnState.online ? p.good : const Color(0xFFE0A030), size: 7),
+                      if (acc != null) ...[
+                        StatusDot(color: live > 0 ? p.good : const Color(0xFFE0A030), size: 7),
                         const SizedBox(width: 6),
-                      ],
-                      Text(chat.entered ? '读者圈成员' : '未登录读者圈', style: TextStyle(fontSize: 13, color: p.muted)),
+                        Text('ID ${acc.uid}', style: TextStyle(fontSize: 13, color: p.text, fontFamily: monoFamily, letterSpacing: 0.8)),
+                        Text('  ·  ${hub.circles.length} 个圈子', style: TextStyle(fontSize: 13, color: p.muted)),
+                      ] else
+                        Text('未登录读者圈', style: TextStyle(fontSize: 13, color: p.muted)),
                     ]),
                   ]),
                 ),
@@ -94,14 +97,11 @@ class MePage extends StatelessWidget {
               ),
             ]),
             _group(context, '读者圈', [
-              if (!chat.entered) _Tile(icon: Icons.login_rounded, title: '登录 / 加入读者圈', onTap: onOpenInbox),
-              if (chat.entered) ...[
-                _Tile(
-                  icon: Icons.manage_accounts_outlined,
-                  title: '圈子与通知设置',
-                  onTap: () => Navigator.of(context).push(folioRoute(SettingsPage(chat: chat, prefs: prefs, onLeave: () => onLeave(context)))),
-                ),
-                _Tile(icon: Icons.logout_rounded, title: '退出读者圈', danger: true, onTap: () => onLeave(context)),
+              if (acc == null) _Tile(icon: Icons.login_rounded, title: '登录读者圈', onTap: onOpenInbox),
+              if (acc != null) ...[
+                _Tile(icon: Icons.dns_outlined, title: '服务器', value: acc.server),
+                _Tile(icon: Icons.groups_2_outlined, title: '我的圈子', value: '${hub.circles.length} 个', onTap: onOpenInbox),
+                _Tile(icon: Icons.logout_rounded, title: '退出登录', danger: true, onTap: () => onSignOut(context)),
               ],
             ]),
             _group(context, '关于', [

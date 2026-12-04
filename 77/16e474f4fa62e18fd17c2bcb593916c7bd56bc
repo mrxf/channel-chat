@@ -1,0 +1,51 @@
+mobile/lib/circle/circle_pages.dart
+  s_372c561329e2f6::t_68c3abccfc0400 1-277
+mobile/lib/circle/identity.dart
+  s_372c561329e2f6::t_24f5d38410ed5d 1-76
+mobile/lib/core/call_engine.dart
+  s_372c561329e2f6::t_c7818622d7a0e8 37,46-47,467
+mobile/lib/core/prefs.dart
+  s_372c561329e2f6::t_95a279da821c19 74-77,170-188
+mobile/lib/folio/inbox_page.dart
+  s_372c561329e2f6::t_d06fc0ce5afcdc 1,3,9-10,19-20,26-34,37-38,40,42-45,50,53-57,62,65,73,75,77,79,87-111,114-133,141,144,150,156-164,168,172-173,179-180,182-224,234-263,267,273-274,281,283,327
+mobile/lib/folio/me_page.dart
+  s_372c561329e2f6::t_3cc2d74223de58 5,13-14,16,23,25-27,48-49,51-54,100-104
+mobile/lib/folio/shell.dart
+  s_372c561329e2f6::t_5b2de096794a8e 10,12,21-22,31-34,36-39,42,48-49,56,58-59,63-67,80,92,96-97,106,129,137
+mobile/lib/folio/unread.dart
+  s_372c561329e2f6::t_f746d06fcf2794 7,94-95,98-100,105-106,132,144,146
+mobile/lib/main.dart
+  s_372c561329e2f6::t_8eee7c137181a5 5,30-32,40,46-47,68-79,83,91
+mobile/lib/ui/login_page.dart
+  s_372c561329e2f6::t_129d444c5fb333 1-2,8,19-20,201-203,205,208,210-214,216,256,258,299,303-304,306-307,311,320,325,327-330,358,360,369
+server/index.js
+  s_372c561329e2f6::t_c79c7ae87c8ad7 48,56
+server/relay.js
+  s_372c561329e2f6::t_bbae852923c793 1,3-12,18,20,24-26,34,45,47,50-58,60,62-80,83,86-88,95-114,121-123,126-127,131,141,143-159,165-168,171-172,174,179
+src-tauri/src/relay.rs
+  s_372c561329e2f6::t_4ff9d6924b0346 42-44,405-407,410-423,448-456,480,489,511-517,558-559,569-576,580,583,591-592,605-646,711-719,721-734,736-748,750,752-782,784-785,787-796,802,807-812,814-817,820,823-835,837-845,848,853-860,1180,1464-1546
+mobile/lib/chat/chat_controller.dart
+  s_372c561329e2f6::t_157e2f426c5416 20,39-56,58,71,75,97-98,101-122,129,193-194,199,243-247,270,280,310-314,345,389,391,435,445,472-473,743-746,751-755,757-758,1090
+mobile/lib/circle/circle_hub.dart
+  s_372c561329e2f6::t_b5dcd9bac37e50 1-349
+mobile/lib/core/mux.dart
+  s_372c561329e2f6::t_af4c9a2d12c413 1-244
+mobile/test/circle_test.dart
+  s_372c561329e2f6::t_b827e1d1c2a070 1-103
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.4.1",
+  "base_commit_sha": "7716e474f4fa62e18fd17c2bcb593916c7bd56bc",
+  "prompts": {},
+  "sessions": {
+    "s_372c561329e2f6": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "f5d02ce0-b19a-4cca-be1d-9cbfc7822cf0",
+        "model": "unknown"
+      },
+      "human_author": "mrxf <zhshy123@foxmail.com>"
+    }
+  }
+}

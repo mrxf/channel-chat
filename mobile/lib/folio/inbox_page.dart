@@ -67,9 +67,11 @@ class _InboxPageState extends State<InboxPage> {
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         const LargeTitle(title: '消息'),
         Expanded(
-          child: Padding(
+          child: Container(
+            width: double.infinity,
             padding: const EdgeInsets.fromLTRB(36, 0, 36, 110),
-            child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
+            // 撑满宽度再居中：外层 Column 是左对齐的，不撑满时整块会贴在左边
+            child: Column(mainAxisAlignment: MainAxisAlignment.center, crossAxisAlignment: CrossAxisAlignment.center, children: [
               Image.asset('assets/illustrations/empty-inbox.png', width: 220),
               const SizedBox(height: 20),
               Text(title, style: TextStyle(fontFamily: serifFamily, fontSize: 22, fontWeight: FontWeight.w700, color: p.text)),

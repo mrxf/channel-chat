@@ -5,6 +5,7 @@ import 'chat/chat_controller.dart';
 import 'core/native.dart';
 import 'core/prefs.dart';
 import 'folio/shell.dart';
+import 'folio/unread.dart';
 import 'ui/call_overlay.dart';
 import 'ui/theme.dart';
 
@@ -27,9 +28,18 @@ class AgentApp extends StatefulWidget {
 class _AgentAppState extends State<AgentApp> {
   late final chat = ChatController(widget.prefs);
   final _nav = GlobalKey<NavigatorState>();
+  final _depth = RouteDepth();
+  late final UnreadHub _hub;
+
+  @override
+  void initState() {
+    super.initState();
+    _hub = UnreadHub(chat);
+  }
 
   @override
   void dispose() {
+    _hub.dispose();
     chat.dispose();
     super.dispose();
   }
@@ -42,6 +52,7 @@ class _AgentAppState extends State<AgentApp> {
         title: '拾页',
         debugShowCheckedModeBanner: false,
         navigatorKey: _nav,
+        navigatorObservers: [_depth],
         theme: buildTheme(Brightness.light),
         darkTheme: buildTheme(Brightness.dark),
         themeMode: widget.prefs.themeMode,
@@ -50,6 +61,7 @@ class _AgentAppState extends State<AgentApp> {
           OverlayEntry(
             builder: (context) => Stack(children: [
               child!,
+              NewMessagePill(chat: chat, depth: _depth.depth),
               CallFullOverlay(chat: chat, onToggleCam: chat.toggleCallCam),
               _GlobalCallBanner(chat: chat),
             ]),

@@ -14,6 +14,7 @@ import 'discover_page.dart';
 import 'inbox_page.dart';
 import 'library_page.dart';
 import 'me_page.dart';
+import 'unread.dart';
 
 class FolioShell extends StatefulWidget {
   const FolioShell({super.key, required this.chat, required this.prefs, required this.navKey});
@@ -42,6 +43,7 @@ class _FolioShellState extends State<FolioShell> with WidgetsBindingObserver {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     chat.addListener(_onChat);
+    openInboxRequest.addListener(_openInbox);
     _auto.tryJoin();
   }
 
@@ -49,6 +51,7 @@ class _FolioShellState extends State<FolioShell> with WidgetsBindingObserver {
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     chat.removeListener(_onChat);
+    openInboxRequest.removeListener(_openInbox);
     _auto.dispose();
     super.dispose();
   }
@@ -59,6 +62,12 @@ class _FolioShellState extends State<FolioShell> with WidgetsBindingObserver {
       _wasEntered = chat.entered;
       widget.navKey.currentState?.popUntil((r) => r.isFirst);
     }
+  }
+
+  /// 悬浮胶囊点击：关闭推入的页面，切到消息页
+  void _openInbox() {
+    widget.navKey.currentState?.popUntil((r) => r.isFirst);
+    _go(2);
   }
 
   @override
@@ -121,7 +130,7 @@ class _FolioShellState extends State<FolioShell> with WidgetsBindingObserver {
                   destinations: [
                     _dest(Icons.explore_outlined, Icons.explore_rounded, '发现'),
                     _dest(Icons.collections_bookmark_outlined, Icons.collections_bookmark_rounded, '书架'),
-                    _dest(Icons.mail_outline_rounded, Icons.mail_rounded, '消息', dot: chat.entered && chat.unreadTotal > 0),
+                    _dest(Icons.mail_outline_rounded, Icons.mail_rounded, '消息', count: chat.entered ? chat.unreadTotal : 0),
                     _dest(Icons.person_outline_rounded, Icons.person_rounded, '我的'),
                   ],
                 ),
@@ -132,14 +141,9 @@ class _FolioShellState extends State<FolioShell> with WidgetsBindingObserver {
     );
   }
 
-  NavigationDestination _dest(IconData icon, IconData sel, String label, {bool dot = false}) {
+  NavigationDestination _dest(IconData icon, IconData sel, String label, {int count = 0}) {
     final p = context.pal;
-    Widget wrap(IconData i, Color c) => Badge(
-          isLabelVisible: dot,
-          smallSize: 7,
-          backgroundColor: brand,
-          child: Icon(i, color: c, size: 25),
-        );
+    Widget wrap(IconData i, Color c) => WithBadge(count: count, ring: p.bg, top: -7, right: -13, child: Icon(i, color: c, size: 25));
     return NavigationDestination(icon: wrap(icon, p.muted), selectedIcon: wrap(sel, p.text), label: label);
   }
 }

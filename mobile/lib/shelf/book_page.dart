@@ -10,6 +10,7 @@ import '../ui/widgets.dart';
 import 'book.dart';
 import 'book_cover.dart';
 import 'shelf_hub.dart';
+import 'shelf_share.dart';
 
 void openBook(BuildContext context, {required ShelfHub hub, required Prefs prefs, required BookMeta meta, Member? owner, String? ownerName}) {
   HapticFeedback.lightImpact();
@@ -35,6 +36,8 @@ class _BookPageState extends State<BookPage> {
   final _progress = ValueNotifier<double>(0);
 
   BookMeta get meta => widget.meta;
+  double _restoreTo = 0; // 进入时要恢复到的章内位置（像素）
+  DateTime _lastSave = DateTime(0);
 
   @override
   void initState() {
@@ -42,12 +45,34 @@ class _BookPageState extends State<BookPage> {
     _scroll.addListener(() {
       final pos = _scroll.position;
       _progress.value = pos.maxScrollExtent <= 0 ? 1 : (pos.pixels / pos.maxScrollExtent).clamp(0.0, 1.0);
+      if (_restoreTo <= 0 && DateTime.now().difference(_lastSave).inMilliseconds > 800) _saveOffset();
     });
     _load();
   }
 
+  void _saveOffset() {
+    if (!_scroll.hasClients || _chapters == null) return;
+    _lastSave = DateTime.now();
+    widget.prefs.setBookOffset(meta.id, _scroll.offset);
+  }
+
+  /// 列表是懒加载的，最大滚动距离会随渲染逐步变大：分几帧逐步跳到上次的位置
+  void _restore([int tries = 0]) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_scroll.hasClients || _restoreTo <= 0) return;
+      final max = _scroll.position.maxScrollExtent;
+      _scroll.jumpTo(_restoreTo.clamp(0.0, max));
+      if (max >= _restoreTo || tries > 20) {
+        _restoreTo = 0;
+      } else {
+        _restore(tries + 1);
+      }
+    });
+  }
+
   @override
   void dispose() {
+    _saveOffset();
     _scroll.dispose();
     _progress.dispose();
     super.dispose();
@@ -71,6 +96,9 @@ class _BookPageState extends State<BookPage> {
         _chapters = chs;
         _ch = widget.prefs.bookChapter(meta.id).clamp(0, chs.length - 1);
       });
+      _restoreTo = widget.prefs.bookOffset(meta.id);
+      _restore();
+      widget.prefs.addBookHistory(bookEntry(widget.hub, meta, ownerName: widget.ownerName, ownerCid: widget.owner?.cid));
     } catch (e) {
       if (mounted) setState(() => _error = '$e');
     }
@@ -82,6 +110,8 @@ class _BookPageState extends State<BookPage> {
     HapticFeedback.selectionClick();
     setState(() => _ch = i);
     widget.prefs.setBookChapter(meta.id, i);
+    widget.prefs.setBookOffset(meta.id, 0);
+    _restoreTo = 0;
     if (_scroll.hasClients) _scroll.jumpTo(0);
   }
 
@@ -144,6 +174,25 @@ class _BookPageState extends State<BookPage> {
             Text(chs[_ch].title, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 11.5, color: p.muted)),
         ]),
         actions: [
+          ListenableBuilder(
+            listenable: widget.prefs,
+            builder: (context, _) {
+              final fav = widget.prefs.isBookFav(meta.id);
+              return IconButton(
+                tooltip: fav ? '取消收藏' : '收藏',
+                onPressed: () {
+                  HapticFeedback.selectionClick();
+                  widget.prefs.toggleBookFav(bookEntry(widget.hub, meta, ownerName: widget.ownerName, ownerCid: widget.owner?.cid));
+                },
+                icon: Icon(fav ? Icons.bookmark_rounded : Icons.bookmark_border_rounded, color: fav ? brand : p.text),
+              );
+            },
+          ),
+          IconButton(
+            tooltip: '推荐给圈子里的人',
+            onPressed: () => shareBook(context, widget.hub, meta, ownerCid: widget.owner?.cid),
+            icon: Icon(Icons.ios_share_rounded, color: p.text),
+          ),
           if (chs != null && chs.length > 1) IconButton(onPressed: _toc, icon: Icon(Icons.format_list_bulleted_rounded, color: p.text)),
           IconButton(
             onPressed: () {

@@ -7,6 +7,7 @@ import 'package:video_player/video_player.dart';
 
 import '../chat/chat_controller.dart';
 import '../chat/models.dart';
+import '../shelf/shelf_share.dart';
 import '../core/media.dart';
 import 'theme.dart';
 import 'widgets.dart';
@@ -71,10 +72,39 @@ class EntryView extends StatelessWidget {
       SysNote() => _Sys(note: e, chat: chat),
       ChatItem(kind: ItemKind.action) => _ActionRow(it: e, chat: chat, onLongPress: onLongPress),
       ChatItem(kind: ItemKind.media) => _MediaMessage(it: e, chat: chat, showHeader: showHeader, onLongPress: onLongPress, onOpenImage: onOpenImage),
+      ChatItem(card: != null) => _CardMessage(it: e, chat: chat, showHeader: showHeader, onLongPress: onLongPress),
       ChatItem(mine: true) => _MyBubble(it: e, chat: chat, onLongPress: onLongPress),
       ChatItem() => _TheirMessage(it: e, chat: chat, showHeader: showHeader, onLongPress: onLongPress),
     };
     return BurnWrap(burning: e is ChatItem && e.burning, child: AppearWrap(child: child));
+  }
+}
+
+/* ---------------- 书 / 文章推荐卡片 ---------------- */
+
+class _CardMessage extends StatelessWidget {
+  const _CardMessage({required this.it, required this.chat, required this.showHeader, required this.onLongPress});
+  final ChatItem it;
+  final ChatController chat;
+  final bool showHeader;
+  final void Function(ChatItem) onLongPress;
+
+  @override
+  Widget build(BuildContext context) {
+    final card = GestureDetector(onLongPress: () => onLongPress(it), child: BookCardView(it: it, chat: chat));
+    if (it.mine) {
+      return Padding(
+        padding: const EdgeInsets.fromLTRB(56, 10, 16, 2),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.end, children: [card, const SizedBox(height: 5), ReceiptIcon(it: it, chat: chat)]),
+      );
+    }
+    return Padding(
+      padding: EdgeInsets.fromLTRB(20, showHeader ? 18 : 8, 24, 2),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        if (showHeader) _SenderHeader(it: it, chat: chat),
+        card,
+      ]),
+    );
   }
 }
 

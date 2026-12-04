@@ -81,6 +81,19 @@ void main() {
     expect(ch.chat.items.where((i) => !i.mine && i.kind == ItemKind.msg), isEmpty);
     expect(b.unreadTotal, 1);
 
+    // 推荐卡片：发到群聊，对方收到带书元数据和书主 ID 的卡片（字段与桌面端一致）
+    final meta = {'id': '0123456789abcdef', 'title': '测试书', 'intro': '', 'words': 1200, 'ch': 3, 'cover': 2, 'fmt': 'txt', 'size': 3000, 'kind': 'book'};
+    expect(work.chat.sendCard(group, {'k': 'book', 'meta': meta, 'owner': work.chat.cid}, '推荐一本书《测试书》'), isTrue);
+    await waitFor(() => bw.chat.items.any((i) => i.card != null), 'B got card');
+    final got = bw.chat.items.firstWhere((i) => i.card != null);
+    expect(got.card!['owner'], work.chat.cid);
+    expect((got.card!['meta'] as Map)['title'], '测试书');
+    expect(got.text, '推荐一本书《测试书》');
+    // 伪造的书主 ID 会被丢掉，只剩文字
+    expect(work.chat.sendCard(group, {'k': 'book', 'meta': meta, 'owner': 'not-a-cid'}, 'x'), isTrue);
+    await waitFor(() => bw.chat.items.any((i) => i.text == 'x'), 'B got bad card');
+    expect(bw.chat.items.firstWhere((i) => i.text == 'x').card, isNull);
+
     // 改昵称：对方立即看到
     await a.setNick(work, '新昵称');
     await waitFor(() => bw.chat.onlineMembers.single.name == '新昵称', 'nick update');

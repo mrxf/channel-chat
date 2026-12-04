@@ -2,6 +2,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../chat/models.dart';
 import '../core/prefs.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
@@ -9,6 +10,7 @@ import 'book.dart';
 import 'book_cover.dart';
 import 'book_page.dart';
 import 'shelf_hub.dart';
+import 'shelf_share.dart';
 
 /// 封面卡片：封面 + 书名 + 副标题
 class BookTile extends StatelessWidget {
@@ -413,7 +415,7 @@ List<Widget> othersSlivers(BuildContext context, ShelfHub hub, Prefs prefs, bool
           const SizedBox(height: 14),
           Text(entered ? '现在没人在摆书摊' : '登录读者圈后才能看到', style: TextStyle(fontFamily: serifFamily, fontSize: 19, fontWeight: FontWeight.w700, color: p.text)),
           const SizedBox(height: 8),
-          Text(entered ? '同房间的人挂上小说并在线时，会出现在这里' : '书摊只对同一个房间的人可见', textAlign: TextAlign.center, style: TextStyle(fontSize: 13, color: p.muted)),
+          Text(entered ? '同圈子的人挂上小说并在线时，会出现在这里' : '书摊只对同一个圈子的人可见', textAlign: TextAlign.center, style: TextStyle(fontSize: 13, color: p.muted)),
         ]),
       ),
     ));
@@ -434,13 +436,14 @@ List<Widget> othersSlivers(BuildContext context, ShelfHub hub, Prefs prefs, bool
             sub: b.isArticle ? '文章 · ${fmtWords(b.words)}' : '${fmtWords(b.words)} · ${b.chapters} 章',
             badge: hub.hasLocal(b.id) ? '已借' : (b.isArticle ? '文章' : null),
             onTap: () => openBook(context, hub: hub, prefs: prefs, meta: b, owner: s.member),
+            onLongPress: () => _peerBookMenu(context, hub, prefs, b, s.member),
           );
         },
       ),
     ));
   }
   if (offlineSaved.isNotEmpty) {
-    out.add(SliverToBoxAdapter(child: header('借过的书', '离线可读 · 书主下架后会被收回 · 长按删除')));
+    out.add(SliverToBoxAdapter(child: header('借过的书', '离线可读 · 书主下架后会被收回 · 长按删除，不再借阅')));
     out.add(SliverPadding(
       padding: const EdgeInsets.fromLTRB(18, 14, 18, 4),
       sliver: SliverGrid.builder(
@@ -465,7 +468,7 @@ List<Widget> othersSlivers(BuildContext context, ShelfHub hub, Prefs prefs, bool
                 context: context,
                 builder: (ctx) => AlertDialog(
                   title: Text('删除《${sv.meta.title}》？'),
-                  content: const Text('只删除本机保存的副本。'),
+                  content: const Text('删除本机保存的副本，不再借阅。书主再上线时可以重新借。'),
                   actions: [
                     TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('取消')),
                     TextButton(onPressed: () => Navigator.pop(ctx, true), style: TextButton.styleFrom(foregroundColor: ctx.pal.bad), child: const Text('删除')),
@@ -481,4 +484,37 @@ List<Widget> othersSlivers(BuildContext context, ShelfHub hub, Prefs prefs, bool
   }
   out.add(const SliverToBoxAdapter(child: SizedBox(height: 120)));
   return out;
+}
+
+/// 圈子书籍里别人的书：长按推荐给别人；已借的可以删除本机副本、不再借阅
+Future<void> _peerBookMenu(BuildContext context, ShelfHub hub, Prefs prefs, BookMeta b, Member owner) async {
+  HapticFeedback.mediumImpact();
+  final borrowed = hub.saved.any((s) => s.meta.id == b.id);
+  final fav = prefs.isBookFav(b.id);
+  final act = await showModalBottomSheet<String>(
+    context: context,
+    showDragHandle: true,
+    builder: (ctx) => SafeArea(
+      child: Column(mainAxisSize: MainAxisSize.min, children: [
+        ListTile(leading: const Icon(Icons.ios_share_rounded), title: const Text('推荐给圈子里的人'), onTap: () => Navigator.pop(ctx, 'share')),
+        ListTile(leading: Icon(fav ? Icons.bookmark_remove_outlined : Icons.bookmark_add_outlined), title: Text(fav ? '取消收藏' : '收藏'), onTap: () => Navigator.pop(ctx, 'fav')),
+        if (borrowed)
+          ListTile(
+            leading: Icon(Icons.delete_outline_rounded, color: ctx.pal.bad),
+            title: Text('删除本机副本，不再借阅', style: TextStyle(color: ctx.pal.bad)),
+            onTap: () => Navigator.pop(ctx, 'delete'),
+          ),
+        const SizedBox(height: 8),
+      ]),
+    ),
+  );
+  if (!context.mounted) return;
+  switch (act) {
+    case 'share':
+      shareBook(context, hub, b, ownerCid: owner.cid);
+    case 'fav':
+      prefs.toggleBookFav(bookEntry(hub, b, ownerName: owner.name, ownerCid: owner.cid));
+    case 'delete':
+      await hub.removeSaved(b.id);
+  }
 }

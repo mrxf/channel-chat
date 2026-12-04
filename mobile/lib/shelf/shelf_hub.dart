@@ -58,7 +58,11 @@ class Transfer {
 }
 
 class ShelfHub extends ChangeNotifier implements ShelfHook {
+  /// 聊天里的推荐卡片要用它去借书（应用里只有一个书摊实例）
+  static ShelfHub? current;
+
   ShelfHub(this.chat) {
+    current = this;
     chat.shelf = this;
     chat.addListener(_onChat);
     _entered = chat.entered;
@@ -442,6 +446,7 @@ class ShelfHub extends ChangeNotifier implements ShelfHook {
 
   @override
   void dispose() {
+    if (identical(current, this)) current = null;
     chat.removeListener(_onChat);
     if (identical(chat.shelf, this)) chat.shelf = null;
     super.dispose();

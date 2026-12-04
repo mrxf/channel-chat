@@ -1,7 +1,8 @@
-// 书摊界面（桌面端）：侧栏「资料库」打开的全屏面板。三个视图：房间里的书 / 我的书摊 / 阅读器。
+// 书摊界面（桌面端）：侧栏「资料库」打开的全屏面板。三个视图：项目里的书 / 我的书摊 / 阅读器。
+// 右键书 = 菜单（推荐给别人 / 删除本机副本 / 编辑）；阅读位置按书记住（章节 + 章内滚动位置）。
 // 老板键、退出房间时由 main.js 调用 close() 立即收起。
 import { getLang } from './i18n.js';
-import { COVER_COUNT, coverUrl, fmtWords, chaptersFor, stripInline } from './shelf.js';
+import { COVER_COUNT, coverUrl, fmtWords, chaptersFor, stripInline, sanitizeMeta } from './shelf.js';
 
 const L = (zh, en) => (getLang() === 'en' ? en : zh);
 
@@ -33,7 +34,9 @@ function bodyHTML(body, fmt, esc) {
 
 /**
  * @param {{ shelf: ReturnType<import('./shelf.js').createShelf>, root: HTMLElement, esc: (s: string) => string,
- *           beforePick: () => void, entered: () => boolean, prefs: any, savePrefs: () => void, toast: (s: string) => void }} o
+ *           beforePick: () => void, entered: () => boolean, prefs: any, savePrefs: () => void, toast: (s: string) => void,
+ *           myCid: () => string, members: () => Map<string, any>, shareTargets: () => {conv: string, name: string}[],
+ *           sendCard: (conv: string, card: object, text: string) => boolean }} o
  */
 export function createShelfView(o) {
   const { shelf, root, esc } = o;
@@ -41,6 +44,7 @@ export function createShelfView(o) {
   let pickArticle = false;
   let reading = null; // {meta, owner, ownerName, chapters, ch, error, pct}
   let editing = null;
+  let menu = null; // 右键菜单 / 推荐对象选择 {x, y, items: [{label, act, danger}]}
 
   const fileInput = document.createElement('input');
   fileInput.type = 'file';
@@ -69,7 +73,7 @@ export function createShelfView(o) {
     const online = new Set(shelves.flatMap((s) => s.books.map((b) => b.id)));
     const offline = shelf.saved.filter((s) => !online.has(s.meta.id));
     if (!shelves.length && !offline.length) {
-      return `<div class="sh-empty"><b>${L('现在没人在摆书摊', 'No one is sharing right now')}</b><span>${L('同房间的人挂上小说并在线时，会出现在这里', 'Books shared by people in this room show up here while they are online')}</span></div>`;
+      return `<div class="sh-empty"><b>${L('现在没人在摆书摊', 'No one is sharing right now')}</b><span>${L('同项目的人挂上小说并在线时，会出现在这里', 'Books shared by people in this project show up here while they are online')}</span></div>`;
     }
     let h = '';
     const arts = shelves.flatMap((s) => s.books.filter((b) => b.kind === 'article').map((b) => ({ s, b })));
@@ -91,7 +95,7 @@ export function createShelfView(o) {
       h += '</div>';
     }
     if (offline.length) {
-      h += `<div class="sh-sec"><b>${L('借过的书', 'Borrowed')}</b><small>${L('离线可读 · 书主下架后会被收回 · 右键删除', 'readable offline · revoked if the owner removes it · right-click to delete')}</small></div><div class="sh-grid">`;
+      h += `<div class="sh-sec"><b>${L('借过的书', 'Borrowed')}</b><small>${L('离线可读 · 书主下架后会被收回 · 右键删除，不再借阅', 'readable offline · revoked if the owner removes it · right-click to delete')}</small></div><div class="sh-grid">`;
       h += offline.map((s) => card(s.meta, {
         sub: s.revoked ? L(`${s.owner} 已下架删除`, `Removed by ${s.owner}`) : `${s.owner} · ${fmtWords(s.meta.words)}`,
         byline: s.owner, dim: s.revoked, badge: s.revoked ? L('已收回', 'Revoked') : '', data: `data-saved="${s.meta.id}"`,
@@ -103,7 +107,7 @@ export function createShelfView(o) {
 
   function renderMine() {
     let h = `<div class="sh-mount">
-      <div><b>${L('把本地小说、文章摆上书摊', 'Share local novels & articles')}</b><span>${L('支持 txt / md（自动识别 GBK 编码），只存在这台电脑上；你在线时同房间的人能看到。文章限 3 万字', 'txt / md supported. Files stay on this computer; people in the room can read them while you are online. Articles: up to 30k chars')}</span></div>
+      <div><b>${L('把本地小说、文章摆上书摊', 'Share local novels & articles')}</b><span>${L('支持 txt / md（自动识别 GBK 编码），只存在这台电脑上；你在线时同项目的人能看到。文章限 3 万字', 'txt / md supported. Files stay on this computer; people in the project can read them while you are online. Articles: up to 30k chars')}</span></div>
       <button type="button" class="ghost-btn" data-act="mount-article">${L('发文章', 'Article')}</button>
       <button type="button" class="send-btn" data-act="mount">${L('挂书籍', 'Book')}</button>
     </div>`;
@@ -130,6 +134,7 @@ export function createShelfView(o) {
     const r = reading;
     const head = `<div class="rd-top"><button type="button" class="ghost-btn" data-act="back">← ${L('返回', 'Back')}</button>
       <div class="rd-title"><b>${esc(r.meta.title)}</b>${r.chapters && r.meta.kind !== 'article' ? `<small>${esc(r.chapters[r.ch].title)}</small>` : ''}</div>
+      <button type="button" class="ghost-btn" data-act="share">${L('推荐', 'Share')}</button>
       ${r.chapters && r.chapters.length > 1 ? `<select id="rd-toc">${r.chapters.map((c, i) => `<option value="${i}" ${i === r.ch ? 'selected' : ''}>${esc(c.title)}</option>`).join('')}</select>` : ''}</div>`;
     if (!r.chapters) {
       const pct = r.pct == null ? '' : `${Math.round(r.pct * 100)}%`;
@@ -161,7 +166,11 @@ export function createShelfView(o) {
     updateCount();
     if (root.hidden) return;
     if (reading) {
-      root.innerHTML = `<div class="sh-reader">${renderReader()}</div>`;
+      // 重绘会重建正文：保留当前滚动位置（比如关掉菜单后）
+      const cur = document.getElementById('rd-body')?.scrollTop;
+      if (!restoreTo && cur) restoreTo = cur;
+      root.innerHTML = `<div class="sh-reader">${renderReader()}</div>${renderMenu()}`;
+      restoreScroll();
       return;
     }
     const n = shelf.count();
@@ -171,13 +180,78 @@ export function createShelfView(o) {
         <button type="button" class="icon ghost" data-act="close" title="Esc">✕</button>
       </div>
       <div class="sh-tabs">
-        <button type="button" data-tab="room" class="${tab === 'room' ? 'on' : ''}">${L('房间里的书', 'In this room')}${n ? ` <em>${n}</em>` : ''}</button>
+        <button type="button" data-tab="room" class="${tab === 'room' ? 'on' : ''}">${L('项目里的书', 'In this project')}${n ? ` <em>${n}</em>` : ''}</button>
         <button type="button" data-tab="mine" class="${tab === 'mine' ? 'on' : ''}">${L('我的书摊', 'My shelf')} <small>${shelf.mine.length || ''}</small></button>
       </div>
       <div class="sh-body">${tab === 'room' ? renderRoom() : renderMine()}</div>
       ${editing ? renderEditor() : ''}
-    </div>`;
+    </div>${renderMenu()}`;
   }
+
+  function renderMenu() {
+    if (!menu) return '';
+    return `<div class="sh-menu-mask"><div class="sh-menu" style="left:${menu.x}px;top:${menu.y}px">
+      ${menu.title ? `<div class="sh-menu-t">${esc(menu.title)}</div>` : ''}
+      ${menu.items.map((it, i) => `<button type="button" data-mi="${i}" class="${it.danger ? 'danger' : ''}">${esc(it.label)}</button>`).join('')}
+    </div></div>`;
+  }
+  function showMenu(e, items, title = '') {
+    const rect = root.getBoundingClientRect();
+    const x = Math.min((e?.clientX ?? rect.width / 2) - rect.left, rect.width - 240);
+    const y = Math.min((e?.clientY ?? 80) - rect.top, rect.height - 60 - items.length * 34);
+    menu = { x: Math.max(8, x), y: Math.max(8, y), items, title };
+    render();
+  }
+
+  /* ---------------- 推荐卡片 ---------------- */
+  /** 书主在本项目里的成员 ID：自己的书是自己，别人的书是在线书主 */
+  function ownerCidOf(meta, owner) {
+    if (shelf.mine.some((m) => m.id === meta.id)) return o.myCid();
+    return owner?.cid || null;
+  }
+  function share(meta, ownerCid, e) {
+    if (!o.entered()) { o.toast(L('先进入一个项目', 'Join a project first')); return; }
+    if (!ownerCid) { o.toast(L('书主不在线，暂时不能推荐这本', 'The owner is offline')); return; }
+    const card = { k: meta.kind === 'article' ? 'article' : 'book', meta: { ...meta }, owner: ownerCid };
+    const text = meta.kind === 'article' ? L(`推荐文章《${meta.title}》`, `Recommended article: ${meta.title}`) : L(`推荐一本书《${meta.title}》`, `Recommended book: ${meta.title}`);
+    showMenu(e, o.shareTargets().map((tg) => ({
+      label: tg.name,
+      run: () => { if (o.sendCard(tg.conv, card, text)) o.toast(L('已发送', 'Sent')); },
+    })), L(`把《${meta.title}》推荐给`, `Share "${meta.title}" with`));
+  }
+
+  /** 聊天里点了推荐卡片：自己的书 / 已借过直接读，否则找在线的书主借阅 */
+  function openCard(card) {
+    const meta = sanitizeMeta(card?.meta);
+    if (!meta) return;
+    const mine = shelf.mine.find((b) => b.id === meta.id);
+    const saved = shelf.saved.find((s) => s.meta.id === meta.id);
+    open();
+    if (mine) return openBook(mine, null, L('我', 'Me'));
+    if (saved?.revoked) { o.toast(L(`${saved.owner} 已下架这本书`, `${saved.owner} removed this book`)); return; }
+    if (saved) return openBook(saved.meta, null, saved.owner);
+    const s = shelf.peerShelves().find((x) => x.books.some((b) => b.id === meta.id));
+    const owner = s?.member || o.members().get(card.owner);
+    if (!owner?.online) { o.toast(L('书主现在不在线，上线后才能借阅', 'The owner is offline right now')); return; }
+    openBook(meta, owner, owner.name);
+  }
+
+  /* ---------------- 阅读位置：章节 + 章内滚动位置 ---------------- */
+  let restoreTo = 0;
+  let saveTimer = null;
+  function restoreScroll() {
+    const body = document.getElementById('rd-body');
+    if (!body || !restoreTo) return;
+    const to = restoreTo;
+    restoreTo = 0;
+    requestAnimationFrame(() => { body.scrollTop = to; });
+  }
+  root.addEventListener('scroll', (e) => {
+    if (e.target.id !== 'rd-body' || !reading?.chapters) return;
+    const id = reading.meta.id, top = e.target.scrollTop;
+    clearTimeout(saveTimer);
+    saveTimer = setTimeout(() => { o.prefs.bookOff = { ...(o.prefs.bookOff || {}), [id]: Math.round(top) }; o.savePrefs(); }, 500);
+  }, true);
 
   function updateCount() {
     const el = document.getElementById('shelf-count');
@@ -196,6 +270,7 @@ export function createShelfView(o) {
       if (reading !== r) return;
       r.chapters = chaptersFor(meta, text);
       r.ch = Math.min(r.chapters.length - 1, (o.prefs.bookPos || {})[meta.id] || 0);
+      restoreTo = (o.prefs.bookOff || {})[meta.id] || 0;
     } catch (e) {
       if (reading !== r) return;
       r.error = e?.message || String(e);
@@ -207,12 +282,22 @@ export function createShelfView(o) {
     if (!reading?.chapters || i < 0 || i >= reading.chapters.length) return;
     reading.ch = i;
     o.prefs.bookPos = { ...(o.prefs.bookPos || {}), [reading.meta.id]: i };
+    o.prefs.bookOff = { ...(o.prefs.bookOff || {}), [reading.meta.id]: 0 };
+    restoreTo = 0;
     o.savePrefs();
     render();
     document.getElementById('rd-body')?.scrollTo(0, 0);
   }
 
   root.addEventListener('click', (e) => {
+    if (menu) {
+      const mi = e.target.closest('[data-mi]');
+      const it = mi && menu.items[Number(mi.dataset.mi)];
+      menu = null;
+      render();
+      if (it) it.run();
+      return;
+    }
     const t = e.target.closest('[data-act],[data-tab],[data-peer],[data-saved],[data-mine],[data-cover]');
     if (!t) { if (e.target.classList.contains('sh-modal')) { editing = null; render(); } return; }
     if (t.dataset.tab) { tab = t.dataset.tab; render(); return; }
@@ -244,6 +329,7 @@ export function createShelfView(o) {
       case 'mount': pickArticle = false; o.beforePick(); fileInput.click(); break;
       case 'mount-article': pickArticle = true; o.beforePick(); fileInput.click(); break;
       case 'back': reading = null; render(); break;
+      case 'share': if (reading) share(reading.meta, ownerCidOf(reading.meta, reading.owner), e); break;
       case 'retry': if (reading) openBook(reading.meta, reading.owner, reading.ownerName); break;
       case 'prev': goChapter(reading.ch - 1); break;
       case 'next': goChapter(reading.ch + 1); break;
@@ -260,16 +346,29 @@ export function createShelfView(o) {
   });
 
   root.addEventListener('contextmenu', (e) => {
-    const t = e.target.closest('[data-mine],[data-saved]');
+    const t = e.target.closest('[data-mine],[data-saved],[data-peer]');
     if (!t) return;
     e.preventDefault();
     if (t.dataset.mine) {
       const b = shelf.mine.find((x) => x.id === t.dataset.mine);
-      if (b) { editing = { id: b.id, title: b.title, cover: b.cover }; render(); }
-    } else if (confirm(L('只删除本机保存的副本，确定吗？', 'Remove the local copy?'))) {
-      shelf.removeSaved(t.dataset.saved);
+      if (!b) return;
+      showMenu(e, [
+        { label: L('推荐给项目里的人', 'Share with people'), run: () => share(b, o.myCid(), e) },
+        { label: L('改书名 / 换封面 / 下架', 'Edit / remove'), run: () => { editing = { id: b.id, title: b.title, cover: b.cover }; render(); } },
+      ]);
+      return;
     }
+    const id = t.dataset.saved || t.dataset.id;
+    const peerShelf = t.dataset.peer ? shelf.peerShelves().find((x) => x.member.cid === t.dataset.peer) : null;
+    const b = peerShelf?.books.find((x) => x.id === id);
+    const borrowed = shelf.saved.some((s) => s.meta.id === id);
+    const items = [];
+    if (b) items.push({ label: L('推荐给项目里的人', 'Share with people'), run: () => share(b, peerShelf.member.cid, e) });
+    if (borrowed) items.push({ label: L('删除本机副本，不再借阅', 'Delete local copy'), danger: true, run: () => shelf.removeSaved(id) });
+    if (items.length) showMenu(e, items);
   });
+
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && menu) { menu = null; render(); } });
 
   root.addEventListener('change', (e) => {
     if (e.target.id === 'rd-toc') goChapter(Number(e.target.value));
@@ -283,6 +382,7 @@ export function createShelfView(o) {
   function close() {
     root.hidden = true;
     editing = null;
+    menu = null;
     document.getElementById('nav-shelf')?.classList.remove('on');
   }
 
@@ -294,7 +394,7 @@ export function createShelfView(o) {
   }
 
   return {
-    open, close, render, refresh,
+    open, close, render, refresh, openCard,
     isOpen: () => !root.hidden,
     toggle: () => (root.hidden ? open() : close()),
     /** 退出房间：关掉阅读中的书并收起面板 */

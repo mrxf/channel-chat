@@ -884,3 +884,22 @@ kbd { font: 10.5px ui-monospace, Menlo, monospace; border: 1px solid var(--line)
 .ag-more:hover { background: var(--bg); color: var(--text); }
 body.framed .side-foot { cursor: default; border-radius: 8px; }
 body.framed .side-foot:hover { background: var(--hover); }
+
+/* 书摊：右键菜单 / 推荐对象选择 */
+.sh-menu-mask { position: absolute; inset: 0; z-index: 30; }
+.sh-menu { position: absolute; min-width: 200px; max-width: 280px; padding: 5px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; box-shadow: var(--shadow); display: flex; flex-direction: column; }
+.sh-menu-t { font-size: 12px; color: var(--muted); padding: 6px 10px 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sh-menu button { text-align: left; padding: 7px 10px; border-radius: 7px; font-size: 13.5px; }
+.sh-menu button:hover { background: var(--hover); }
+.sh-menu button.danger { color: var(--bad); }
+
+/* 聊天里的书 / 文章推荐卡片 */
+.bk-card { display: flex; gap: 12px; width: 280px; padding: 10px; text-align: left; background: var(--panel); border: 1px solid var(--line); border-radius: 14px; cursor: pointer; }
+.bk-card:hover { border-color: var(--muted); }
+.bk-card i { flex: none; width: 54px; height: 78px; border-radius: 7px; background: center / cover no-repeat; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.12); }
+.bk-card span { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.bk-card em { font-style: normal; font-size: 11px; font-weight: 700; color: #c8412d; letter-spacing: 0.3px; }
+.bk-card b { font: 700 15px/1.3 var(--prose-font); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.bk-card small { font-size: 11.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.bk-card u { text-decoration: none; font-size: 12px; font-weight: 600; margin-top: 2px; }
+.item.msg.user .bk-card { margin-left: auto; }

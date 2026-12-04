@@ -73,6 +73,8 @@ class ChatItem extends Entry {
   ActionDef? action;
   bool all;
   String? target;
+  /// 书籍 / 文章推荐卡片：{k: book|article, meta: {...书的元数据}, owner: 书主在本圈的成员 ID}
+  Map<String, dynamic>? card;
   final DateTime at = DateTime.now();
 
   bool seen = false;

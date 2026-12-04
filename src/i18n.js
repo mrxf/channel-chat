@@ -338,6 +338,12 @@ const DICT = {
     'upd.defaultNotes': '常规体验优化与问题修复。',
   
     // 多圈子（桌面端叫「项目」）
+    'shelf.toGroup': '群聊（项目里所有人）',
+    'shelf.mine': '我的书摊',
+    'shelf.ch': '章',
+    'shelf.cardBook': '推荐书籍',
+    'shelf.cardArticle': '推荐文章',
+    'shelf.cardOpen': '点击阅读 ›',
     'side.agents': 'Agent 空间',
     'cir.detail': '项目详情',
     'cir.confirmTitle': '确认',
@@ -711,6 +717,12 @@ const DICT = {
     'upd.defaultNotes': 'General improvements and bug fixes.',
   
     // multi-circle (shown as projects)
+    'shelf.toGroup': 'Group (everyone in the project)',
+    'shelf.mine': 'My shelf',
+    'shelf.ch': 'ch',
+    'shelf.cardBook': 'Recommended book',
+    'shelf.cardArticle': 'Recommended article',
+    'shelf.cardOpen': 'Open ›',
     'side.agents': 'Agent spaces',
     'cir.detail': 'Project details',
     'cir.confirmTitle': 'Confirm',

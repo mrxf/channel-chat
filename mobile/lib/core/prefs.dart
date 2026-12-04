@@ -71,9 +71,48 @@ class Prefs extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// 书摊阅读进度：章节序号（不含正文）
+  /// 书摊阅读进度：章节序号 + 章内滚动比例（不含正文）
   int bookChapter(String id) => _sp.getInt('bookPos.$id') ?? 0;
   Future<void> setBookChapter(String id, int ch) => _sp.setInt('bookPos.$id', ch);
+  double bookOffset(String id) => _sp.getDouble('bookOff.$id') ?? 0;
+  Future<void> setBookOffset(String id, double f) => _sp.setDouble('bookOff.$id', f.clamp(0.0, 1.0));
+
+  /* ---- 书籍的收藏 / 最近阅读：存书的元数据（书名、封面、字数……）和书主名字，不存正文 ---- */
+  List<Map<String, dynamic>> _jsonList(String key) {
+    final out = <Map<String, dynamic>>[];
+    for (final s in _sp.getStringList(key) ?? const <String>[]) {
+      try {
+        final o = jsonDecode(s);
+        if (o is Map<String, dynamic>) out.add(o);
+      } catch (_) {}
+    }
+    return out;
+  }
+
+  List<Map<String, dynamic>> get bookFavs => _jsonList('bookFavs');
+  List<Map<String, dynamic>> get bookHistory => _jsonList('bookHistory');
+  bool isBookFav(String id) => bookFavs.any((b) => b['id'] == id);
+
+  Future<void> toggleBookFav(Map<String, dynamic> entry) async {
+    final list = bookFavs;
+    final had = list.any((b) => b['id'] == entry['id']);
+    list.removeWhere((b) => b['id'] == entry['id']);
+    if (!had) list.insert(0, entry);
+    await _sp.setStringList('bookFavs', list.take(100).map(jsonEncode).toList());
+    notifyListeners();
+  }
+
+  Future<void> addBookHistory(Map<String, dynamic> entry) async {
+    final list = bookHistory..removeWhere((b) => b['id'] == entry['id']);
+    await _sp.setStringList('bookHistory', [entry, ...list].take(30).map(jsonEncode).toList());
+    notifyListeners();
+  }
+
+  Future<void> removeBookEntry(String key, String id) async {
+    final list = _jsonList(key)..removeWhere((b) => b['id'] == id);
+    await _sp.setStringList(key, list.map(jsonEncode).toList());
+    notifyListeners();
+  }
 
   Future<void> addHistory(String id) async {
     await _sp.setStringList('history', [id, ...history.where((h) => h != id)].take(30).toList());

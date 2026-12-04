@@ -115,6 +115,7 @@ async function buildMeta(text, title, fmt, kind = 'book') {
 }
 
 /** 收到的元数据一律当作不可信输入 */
+export function sanitizeMeta(o) { return sanitize(o); }
 function sanitize(o) {
   if (!o || typeof o !== 'object' || typeof o.id !== 'string' || !ID_RE.test(o.id) || typeof o.title !== 'string' || !o.title.trim()) return null;
   const n = (v, max) => (typeof v === 'number' && isFinite(v) ? Math.max(0, Math.min(max, Math.floor(v))) : 0);

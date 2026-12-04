@@ -780,7 +780,8 @@ class ChatController extends ChangeNotifier with WidgetsBindingObserver {
       case 'msg':
         final text = m['text'];
         if (text is! String || !_fresh(m)) return;
-        _addItem(ChatItem(id: m['id'], conv: conv, kind: ItemKind.msg, mine: false, cid: p.cid, text: text.length > 4000 ? text.substring(0, 4000) : text));
+        _addItem(ChatItem(id: m['id'], conv: conv, kind: ItemKind.msg, mine: false, cid: p.cid, text: text.length > 4000 ? text.substring(0, 4000) : text)
+          ..card = _cleanCard(m['card']));
         break;
       case 'action':
         final a = ActionDef.sanitize(m);
@@ -1119,6 +1120,35 @@ class ChatController extends ChangeNotifier with WidgetsBindingObserver {
     active = conv;
     _timeline[conv] ??= [];
     notifyListeners();
+  }
+
+  /// 推荐卡片只保留已知字段；书的元数据由界面层再按 BookMeta.sanitize 校验
+  static Map<String, dynamic>? _cleanCard(Object? c) {
+    if (c is! Map) return null;
+    final k = c['k'], meta = c['meta'], owner = c['owner'];
+    if ((k != 'book' && k != 'article') || meta is! Map || owner is! String || !RegExp(r'^[a-f0-9]{16}$').hasMatch(owner)) return null;
+    return {'k': k, 'meta': Map<String, dynamic>.from(meta), 'owner': owner};
+  }
+
+  /// 把书 / 文章作为卡片发到某个会话（群聊或私聊）。text 是旧版客户端看到的文字
+  bool sendCard(String conv, Map<String, dynamic> card, String text) {
+    final peer = convPeer(conv);
+    if (peer != null && !peer.online) {
+      toast('${labelOf(peer).text} 已离线，回来后才能收到');
+      return false;
+    }
+    final id = randomId();
+    if (!_sendTo(conv, {'t': 'msg', 'id': id, 'text': text, 'card': card, 'ts': DateTime.now().millisecondsSinceEpoch})) {
+      toast('未连接，稍后再试');
+      return false;
+    }
+    _seen.add(id);
+    final r = _recipients(conv);
+    _addItem(ChatItem(id: id, conv: conv, kind: ItemKind.msg, mine: true, text: text)
+      ..card = card
+      ..need = r.need
+      ..total = r.total);
+    return true;
   }
 
   /// 返回 true 表示已发送（输入框可以清空）

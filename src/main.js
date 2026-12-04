@@ -11,7 +11,7 @@ import { createCircleShell } from './circles.js';
 if (circleHost) document.getElementById('join').hidden = true;
 import { createRunner } from './runner.js';
 import { createDecoyAgent } from './decoy-agent.js';
-import { createShelf } from './shelf.js';
+import { createShelf, sanitizeMeta, coverUrl, fmtWords } from './shelf.js';
 import { createShelfView } from './shelf-ui.js';
 import { PERSONAS, getPersona, personaLabel } from './personas.js';
 import { SERVER_LIST_URL, DEFAULT_PORT, MAX_ACTION_LEN } from './config.js';
@@ -600,7 +600,37 @@ const shelfView = createShelfView({
   savePrefs: () => savePrefs(),
   beforePick: () => { pickingFile = true; },
   toast: (s) => toast(s),
+  myCid: () => state.cid,
+  members: () => state.members,
+  shareTargets: () => [
+    { conv: GROUP, name: t('shelf.toGroup') },
+    ...onlineMembers().filter((p) => hasCap(p, 'dm')).map((p) => ({ conv: dmConv(p.cid), name: labelOf(p).text })),
+  ],
+  sendCard: (conv, card, text) => sendCard(conv, card, text),
 });
+
+/* ---------------- 书 / 文章推荐卡片（旧版客户端只看到 text） ---------------- */
+function cleanCard(c) {
+  if (!c || typeof c !== 'object' || (c.k !== 'book' && c.k !== 'article') || !CID_RE.test(c.owner)) return null;
+  const meta = sanitizeMeta(c.meta);
+  return meta ? { k: c.k, meta, owner: c.owner } : null;
+}
+function sendCard(conv, card, text) {
+  const peer = convPeer(conv);
+  if (peer && !peer.online) { toast(t('toast.peerOfflineMsg', { who: labelOf(peer).text })); return false; }
+  const msg = { t: 'msg', id: randomId(), text, card, ts: Date.now() };
+  if (!sendTo(conv, msg)) { toast(t('toast.notConnected')); return false; }
+  state.seen.add(msg.id);
+  addItem({ id: msg.id, conv, kind: 'msg', mine: true, text, card, ...recipients(conv) });
+  return true;
+}
+function cardHTML(card) {
+  const m = card.meta;
+  const owner = card.owner === state.cid ? t('shelf.mine') : (state.members.get(card.owner)?.name || '');
+  const sub = [owner, fmtWords(m.words), m.kind !== 'article' && m.ch > 1 ? `${m.ch} ${t('shelf.ch')}` : ''].filter(Boolean).join(' · ');
+  return `<button type="button" class="bk-card"><i style="background-image:url('${coverUrl(m.cover)}')"></i><span>
+    <em>${esc(card.k === 'article' ? t('shelf.cardArticle') : t('shelf.cardBook'))}</em><b>${esc(m.title)}</b><small>${esc(sub)}</small><u>${esc(t('shelf.cardOpen'))}</u></span></button>`;
+}
 const SHELF_TYPES = new Set(['shelf', 'bget', 'bpart', 'bnak', 'brevoke']);
 const runner = createRunner($('#runner'), {
   profile: persona().runner,
@@ -986,7 +1016,7 @@ function onInner(from, m) {
       break;
     case 'msg':
       if (typeof m.text !== 'string' || !fresh(m)) return;
-      addItem({ id: m.id, conv, kind: 'msg', mine: false, cid: p.cid, text: m.text.slice(0, 4000) });
+      addItem({ id: m.id, conv, kind: 'msg', mine: false, cid: p.cid, text: m.text.slice(0, 4000), card: cleanCard(m.card) });
       break;
     case 'action': {
       const a = sanitizeAction(m);
@@ -1157,12 +1187,12 @@ function addItem(it) {
       : `<span class="act-ico">⌁</span><span>${whoHTML(sender, 'who')}${esc(actionText(it.action, it.all ? t('act.everyone') : t('act.you').trim()))}</span>${clr}`;
   } else if (it.mine) {
     el.className = 'item msg user';
-    el.innerHTML = `<div class="bubble">${format(it.text)}</div><div class="msg-foot">${clr}<span class="rc"></span></div>`;
+    el.innerHTML = `${it.card ? cardHTML(it.card) : `<div class="bubble">${format(it.text)}</div>`}<div class="msg-foot">${clr}<span class="rc"></span></div>`;
   } else {
     const n = hashNum(it.id);
     el.className = 'item msg agent unread';
     el.innerHTML = `<div class="agent-head">${mark}<span class="tool">${esc(toolLine(n))} <i>›</i></span>${whoHTML(sender)}</div>
-      <div class="prose">${format(it.text)}</div>
+      ${it.card ? cardHTML(it.card) : `<div class="prose">${format(it.text)}</div>`}
       <div class="msg-foot agent-foot">${clr}</div>`;
   }
   it.el = el;
@@ -1276,7 +1306,7 @@ function burn(it, instant = false) {
   state.items.splice(i, 1);
   clearTimeout(it.timer);
   if (it.kind === 'media') cleanupMedia(it);
-  it.text = null; it.action = null;
+  it.text = null; it.action = null; it.card = null;
   const el = it.el;
   it.el = null;
   if (instant) {
@@ -2444,6 +2474,13 @@ $('#threads').addEventListener('click', (e) => {
     const it = row && state.items.find((i) => i.id === row.dataset.id);
     if (it) dismissItem(it);
     else { row?.remove(); updateWipeBtn(); }
+    return;
+  }
+  const bk = e.target.closest('.bk-card');
+  if (bk) {
+    const row = bk.closest('.item');
+    const it = row && state.items.find((i) => i.id === row.dataset.id);
+    if (it?.card) shelfView.openCard(it.card);
     return;
   }
   const card = e.target.closest('.item.media');

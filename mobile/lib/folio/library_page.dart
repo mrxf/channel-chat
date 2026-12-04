@@ -1,9 +1,11 @@
-// 书架：收藏 / 最近阅读（两列封面网格）+ 我的书摊 / 其他人（读者圈书摊）
+// 书架：圈子书籍（同圈子的人在挂的书 + 借过的书）/ 我的书摊 / 收藏 / 最近阅读（书籍 + 文章）
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../core/prefs.dart';
+import '../shelf/book.dart';
 import '../shelf/shelf_hub.dart';
+import '../shelf/shelf_share.dart';
 import '../shelf/shelf_views.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
@@ -29,8 +31,10 @@ class _LibraryPageState extends State<LibraryPage> {
     return ListenableBuilder(
       listenable: Listenable.merge([widget.prefs, widget.hub]),
       builder: (context, _) {
-        final ids = _tab == 0 ? widget.prefs.bookmarks : widget.prefs.history;
+        // 0 圈子书籍 · 1 我的书摊 · 2 收藏 · 3 最近阅读
+        final ids = _tab == 2 ? widget.prefs.bookmarks : widget.prefs.history;
         final list = ids.map(articleById).whereType<Article>().toList();
+        final books = _tab == 2 ? widget.prefs.bookFavs : widget.prefs.bookHistory;
         final others = widget.hub.peerBookCount;
         return CustomScrollView(physics: const BouncingScrollPhysics(), slivers: [
           SliverToBoxAdapter(
@@ -39,8 +43,8 @@ class _LibraryPageState extends State<LibraryPage> {
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                 LargeTitle(overline: '${widget.prefs.bookmarks.length} 篇收藏 · ${widget.prefs.history.length} 篇读过', title: '书架'),
                 UnderlineTabs(
-                  tabs: ['收藏', '最近阅读', '我的书摊', others > 0 ? '其他人 $others' : '其他人'],
-                  badges: {3: others > 0},
+                  tabs: [others > 0 ? '圈子书籍 $others' : '圈子书籍', '我的书摊', '收藏', '最近阅读'],
+                  badges: {0: others > 0},
                   index: _tab,
                   onChanged: (i) {
                     HapticFeedback.selectionClick();
@@ -50,11 +54,11 @@ class _LibraryPageState extends State<LibraryPage> {
               ]),
             ),
           ),
-          if (_tab == 2)
+          if (_tab == 1)
             ...myStallSlivers(context, widget.hub, widget.prefs, widget.hub.chat.entered)
-          else if (_tab == 3)
+          else if (_tab == 0)
             ...othersSlivers(context, widget.hub, widget.prefs, widget.hub.chat.entered)
-          else if (list.isEmpty)
+          else if (list.isEmpty && books.isEmpty)
             SliverFillRemaining(
               hasScrollBody: false,
               child: Padding(
@@ -62,9 +66,9 @@ class _LibraryPageState extends State<LibraryPage> {
                 child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
                   Opacity(opacity: 0.9, child: Image.asset('assets/illustrations/empty-offline.png', width: 220)),
                   const SizedBox(height: 18),
-                  Text(_tab == 0 ? '书架还是空的' : '还没有阅读记录', style: TextStyle(fontFamily: serifFamily, fontSize: 20, fontWeight: FontWeight.w700, color: p.text)),
+                  Text(_tab == 2 ? '书架还是空的' : '还没有阅读记录', style: TextStyle(fontFamily: serifFamily, fontSize: 20, fontWeight: FontWeight.w700, color: p.text)),
                   const SizedBox(height: 8),
-                  Text(_tab == 0 ? '读到喜欢的文章，点右上角的书签收藏' : '去发现页挑一篇读读吧', style: TextStyle(fontSize: 13.5, color: p.muted)),
+                  Text(_tab == 2 ? '读到喜欢的文章或书，点右上角的书签收藏' : '去发现页挑一篇读读吧', style: TextStyle(fontSize: 13.5, color: p.muted)),
                   const SizedBox(height: 22),
                   OutlinedButton(
                     onPressed: widget.onExplore,
@@ -79,9 +83,21 @@ class _LibraryPageState extends State<LibraryPage> {
                 ]),
               ),
             )
-          else
-            SliverPadding(
-              padding: const EdgeInsets.fromLTRB(18, 16, 18, 120),
+          else ...[
+            if (books.isNotEmpty) ...[
+              _header(p, '书籍', '${books.length} 本 · 长按管理'),
+              SliverPadding(
+                padding: const EdgeInsets.fromLTRB(18, 14, 18, 4),
+                sliver: SliverGrid.builder(
+                  gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(crossAxisCount: 3, mainAxisSpacing: 20, crossAxisSpacing: 14, childAspectRatio: 0.52),
+                  itemCount: books.length,
+                  itemBuilder: (context, i) => _bookTile(context, books[i]),
+                ),
+              ),
+            ],
+            if (list.isNotEmpty && books.isNotEmpty) _header(p, '文章', '${list.length} 篇'),
+            if (list.isNotEmpty) SliverPadding(
+              padding: const EdgeInsets.fromLTRB(18, 16, 18, 0),
               sliver: SliverGrid.builder(
                 gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(crossAxisCount: 2, mainAxisSpacing: 22, crossAxisSpacing: 14, childAspectRatio: 0.66),
                 itemCount: list.length,
@@ -110,7 +126,70 @@ class _LibraryPageState extends State<LibraryPage> {
                 },
               ),
             ),
+            const SliverToBoxAdapter(child: SizedBox(height: 120)),
+          ],
         ]);
+      },
+    );
+  }
+
+  Widget _header(Palette p, String title, String sub) => SliverToBoxAdapter(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(22, 22, 22, 0),
+          child: Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
+            Text(title, style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700, color: p.text)),
+            const SizedBox(width: 8),
+            Padding(padding: const EdgeInsets.only(bottom: 1.5), child: Text(sub, style: TextStyle(fontSize: 12, color: p.muted))),
+          ]),
+        ),
+      );
+
+  /// 收藏 / 最近阅读里的书：点开借阅或直接读；长按 = 推荐 / 移出列表 / 删除本机副本
+  Widget _bookTile(BuildContext context, Map<String, dynamic> e) {
+    final meta = BookMeta.sanitize(e);
+    if (meta == null) return const SizedBox.shrink();
+    final hub = widget.hub;
+    final owner = e['owner'] is String ? e['owner'] as String : '';
+    final ownerCid = e['ownerCid'] is String ? e['ownerCid'] as String : null;
+    final revoked = hub.saved.any((s) => s.meta.id == meta.id && s.revoked);
+    final local = hub.hasLocal(meta.id);
+    final key = _tab == 2 ? 'bookFavs' : 'bookHistory';
+    return BookTile(
+      meta: meta,
+      byline: owner,
+      dim: revoked,
+      badge: revoked ? '已收回' : (local && owner != '我' ? '已借' : (meta.isArticle ? '文章' : null)),
+      sub: owner.isEmpty ? fmtWords(meta.words) : '$owner · ${fmtWords(meta.words)}',
+      onTap: () => openBookEntry(context, hub, widget.prefs, meta, ownerName: owner, ownerCid: ownerCid),
+      onLongPress: () async {
+        HapticFeedback.mediumImpact();
+        final borrowed = hub.saved.any((s) => s.meta.id == meta.id);
+        final act = await showModalBottomSheet<String>(
+          context: context,
+          showDragHandle: true,
+          builder: (ctx) => SafeArea(
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+              ListTile(leading: const Icon(Icons.ios_share_rounded), title: const Text('推荐给圈子里的人'), onTap: () => Navigator.pop(ctx, 'share')),
+              ListTile(leading: const Icon(Icons.playlist_remove_rounded), title: Text(_tab == 2 ? '取消收藏' : '从最近阅读中移除'), onTap: () => Navigator.pop(ctx, 'remove')),
+              if (borrowed)
+                ListTile(
+                  leading: Icon(Icons.delete_outline_rounded, color: ctx.pal.bad),
+                  title: Text('删除本机副本，不再借阅', style: TextStyle(color: ctx.pal.bad)),
+                  onTap: () => Navigator.pop(ctx, 'delete'),
+                ),
+              const SizedBox(height: 8),
+            ]),
+          ),
+        );
+        if (!context.mounted) return;
+        switch (act) {
+          case 'share':
+            shareBook(context, hub, meta, ownerCid: ownerCid);
+          case 'remove':
+            widget.prefs.removeBookEntry(key, meta.id);
+          case 'delete':
+            await hub.removeSaved(meta.id);
+        }
       },
     );
   }

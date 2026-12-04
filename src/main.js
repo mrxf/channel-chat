@@ -487,6 +487,8 @@ async function joinFramed() {
   state.cid = circleHost.cidFor(state.session.roomId);
   state.focus = !!p.focus;
   enterMain();
+  const l = circleHost.list();
+  renderAgents(l.list, l.max);
   connect(true).catch(() => scheduleReconnect(connGen));
 }
 
@@ -509,12 +511,46 @@ window.__circleCmd = (m) => {
     case 'boss':
       if (state.entered) setBoss(!!m.on);
       break;
+    case 'list':
+      renderAgents(m.list, m.max);
+      break;
     case 'leave':
       leave();
       break;
   }
 };
 window.__circleInfo = () => ({ cid: state.cid, online: state.online });
+/* ---------------- 侧栏「Agent 空间」：所有项目的列表，点击切换 ---------------- */
+function renderAgents(list, max) {
+  if (!circleHost) return;
+  $('#agents').hidden = !!state.boss;
+  $('#agents-add').hidden = !!max;
+  $('#agents-list').innerHTML = list.map((c) => `<li class="${c.active ? 'active' : ''} ${c.online ? '' : 'offline'}" data-id="${c.id}" style="--c:${c.color}">
+    <i class="ag-dot"></i><span class="ag-name">${esc(c.name)}</span>${c.call ? '<span class="ag-call">●</span>' : ''}${c.unread && !c.active ? `<b class="ag-n">${c.unread > 99 ? '99+' : c.unread}</b>` : ''}<button type="button" class="ag-more" title="${esc(t('cir.detail'))}">⋯</button></li>`).join('');
+}
+if (circleHost) {
+  $('#agents-list').onclick = (e) => {
+    const li = e.target.closest('li');
+    if (!li) return;
+    if (e.target.closest('.ag-more') || li.classList.contains('active')) circleHost.openDetail(li.dataset.id);
+    else circleHost.select(li.dataset.id);
+  };
+  $('#agents-list').oncontextmenu = (e) => {
+    const li = e.target.closest('li');
+    if (li) { e.preventDefault(); circleHost.openDetail(li.dataset.id); }
+  };
+  $('#agents-add').onclick = () => circleHost.openAdd();
+  $('.side-foot').onclick = () => circleHost.openAccount();
+  $('.side-foot').title = t('cir.account');
+  // iframe 里调不到 Tauri 的拖动：按住带 data-tauri-drag-region 的空白处时让顶层窗口去拖
+  document.addEventListener('mousedown', (e) => {
+    if (e.button !== 0 || !e.target.closest?.('[data-tauri-drag-region]') || e.target.closest('button, input, a')) return;
+    if (!e.target.hasAttribute('data-tauri-drag-region')) return;
+    e.preventDefault();
+    circleHost.startDrag();
+  });
+}
+
 const cnField = () => (state.circleName ? { cn: state.circleName } : {});
 
 /** 书摊只在当前打开的圈子里生效（同一套书挂在多个圈子里会让人把你的几个身份对上） */
@@ -1485,8 +1521,10 @@ function setTheme(t) {
 document.querySelectorAll('#theme-seg button').forEach((b) => (b.onclick = () => { setTheme(b.dataset.theme); prefs.theme = b.dataset.theme; savePrefs(); circleHost?.theme(b.dataset.theme); }));
 setTheme(prefs.theme || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'warm'));
 if (native.inTauri) document.body.classList.add('tauri');
-if (native.isMac && !circleHost) document.body.classList.add('mac'); // 只有 macOS 窗口有红绿灯，需要留位置（圈子 iframe 里红绿灯在外壳的 rail 上）
-if (circleHost) document.body.classList.add('framed');
+if (native.isMac) document.body.classList.add('mac'); // 只有 macOS 窗口有红绿灯，需要留位置
+if (circleHost) {
+  document.body.classList.add('framed');
+}
 
 /* ---------------- 弹层 ---------------- */
 function syncRelayPoll() {
@@ -1632,6 +1670,7 @@ function command(text) {
 function setBoss(on) {
   state.boss = on;
   circleHost?.boss(on);
+  if (circleHost) $('#agents').hidden = on; // 伪装页不露出项目名
   if (on) abortVoiceActivity();
   callMgr.setBossHidden(on);
   syncCallUI();

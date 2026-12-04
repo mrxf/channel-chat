@@ -33,13 +33,8 @@ export function createCircleShell(o) {
   root.className = 'shell';
   root.hidden = true;
   root.innerHTML = `
-    <nav class="rail" data-tauri-drag-region>
-      <div class="rail-list" id="rail-list"></div>
-      <button type="button" class="rail-btn rail-add" id="rail-add">＋</button>
-      <div class="rail-sp" data-tauri-drag-region></div>
-      <button type="button" class="rail-btn rail-me" id="rail-me"></button>
-    </nav>
     <div class="stage" id="stage">
+      <div class="stage-drag" data-tauri-drag-region></div>
       <div class="stage-empty" id="stage-empty">
         <div class="brand-mark lg"></div>
         <h2 data-k="cir.emptyTitle"></h2>
@@ -48,6 +43,7 @@ export function createCircleShell(o) {
           <button type="button" class="primary" id="empty-create" data-k="cir.create"></button>
           <button type="button" class="ghost-btn" id="empty-join" data-k="cir.join"></button>
         </div>
+        <button type="button" class="stage-acc" id="empty-acc"></button>
       </div>
     </div>
     <div class="cmodal" id="cmodal" hidden><div class="cmodal-card" id="cmodal-card"></div></div>`;
@@ -58,8 +54,7 @@ export function createCircleShell(o) {
 
   function applyTexts() {
     root.querySelectorAll('[data-k]').forEach((el) => (el.textContent = t(el.dataset.k)));
-    $('#rail-add').title = t('cir.addTitle');
-    if (account) $('#rail-me').title = `${account.username} · ${account.uid}`;
+    if (account) $('#empty-acc').textContent = `${account.username} · ID ${account.uid} · ${t('cir.account')}`;
   }
 
   /* ---------------- 持久化 ---------------- */
@@ -100,7 +95,6 @@ export function createCircleShell(o) {
       addCircle({ code: legacyKey, name: '', nick: clean(prefs.name) || account.username, at: Date.now() }, false);
     }
     persist();
-    $('#rail-me').textContent = [...account.username][0]?.toUpperCase() || '·';
     applyTexts();
     root.hidden = false;
     o.onShow();
@@ -108,8 +102,8 @@ export function createCircleShell(o) {
     render();
   }
 
-  function signOut() {
-    if (!confirm(t('cir.signOutConfirm'))) return;
+  async function signOut() {
+    if (!(await ask(t('cir.signOutConfirm'), t('cir.signOut')))) return;
     vault.current = null;
     if (remember()) base.setSecret(JSON.stringify(vault));
     else base.deleteSecret();
@@ -152,6 +146,7 @@ export function createCircleShell(o) {
     active = c;
     for (const x of circles) x.frame.hidden = x !== c;
     $('#stage-empty').hidden = !!c;
+    $('.stage-drag').hidden = !!c; // 没有项目时才需要：有项目时拖动由 iframe 的标题栏转发
     if (prev && prev !== c) cmd(prev, { type: 'focus', on: false });
     if (c) {
       cmd(c, { type: 'focus', on: true });
@@ -166,42 +161,27 @@ export function createCircleShell(o) {
 
   const displayName = (c) => c.name || (isCircleCode(c.code) ? `${t('cir.unnamed')} ${c.code.slice(0, 4)}` : t('cir.unnamed'));
 
+  /** 项目列表画在每个 iframe 侧栏的「Agent 空间」里：这里只负责把列表推给所有 iframe */
+  function listData() {
+    return circles.map((c) => ({
+      id: c.id, name: displayName(c), color: COLORS[hashNum(c.code) % COLORS.length],
+      unread: c.unread, online: c.status === 'on', call: c.phase !== 'idle', active: c === active,
+    }));
+  }
   function render() {
-    const list = $('#rail-list');
-    list.innerHTML = circles.map((c) => {
-      const nm = displayName(c);
-      const letter = esc([...(c.name || c.code)][0]?.toUpperCase() || '·');
-      return `<button type="button" class="rail-btn rail-c ${c === active ? 'on' : ''} ${c.status === 'on' ? '' : 'off'}" data-id="${c.id}" title="${esc(nm)}" style="--c:${COLORS[hashNum(c.code) % COLORS.length]}">
-        <span class="rail-l">${letter}</span>${c.unread ? `<b class="rail-n">${c.unread > 99 ? '99+' : c.unread}</b>` : ''}${c.phase !== 'idle' ? '<i class="rail-call"></i>' : ''}</button>`;
-    }).join('');
-    $('#rail-add').hidden = circles.length >= MAX_CIRCLES;
-    root.classList.toggle('boss', !!active?.boss);
+    const list = listData();
+    for (const c of circles) cmd(c, { type: 'list', list, max: circles.length >= MAX_CIRCLES });
   }
 
   function syncUnread() {
     base.setUnread(circles.reduce((n, c) => n + c.unread, 0));
   }
 
-  $('#rail-list').onclick = (e) => {
-    const b = e.target.closest('.rail-c');
-    const c = b && circles.find((x) => x.id === b.dataset.id);
-    if (!c) return;
-    if (c === active) openDetail(c); // 再点一次当前项目 = 打开详情
-    else select(c);
-  };
-  $('#rail-list').oncontextmenu = (e) => {
-    const b = e.target.closest('.rail-c');
-    const c = b && circles.find((x) => x.id === b.dataset.id);
-    if (!c) return;
-    e.preventDefault();
-    openDetail(c);
-  };
-  $('#rail-add').onclick = () => openAdd('create');
   $('#empty-create').onclick = () => openAdd('create');
   $('#empty-join').onclick = () => openAdd('join');
-  $('#rail-me').onclick = openAccount;
+  $('#empty-acc').onclick = openAccount;
 
-  // 整个窗口失焦（不是在 rail 和 iframe 之间切焦点）时，按设置自动切到伪装页
+  // 整个窗口失焦（不是在外壳和 iframe 之间切焦点）时，按设置自动切到伪装页
   window.addEventListener('blur', () => {
     setTimeout(() => {
       if (!account || document.hasFocus() || !prefs.blurHide || !active) return;
@@ -211,12 +191,31 @@ export function createCircleShell(o) {
 
   /* ---------------- 弹窗 ---------------- */
   function show(html, bind) {
+    if (onClose) { const f = onClose; onClose = null; f(); } // 上一个确认框没回答就被替换：当作取消
     card.innerHTML = html;
     modal.hidden = false;
     bind?.();
     card.querySelector('input')?.focus();
   }
-  const close = () => { modal.hidden = true; card.innerHTML = ''; };
+  let onClose = null;
+  const close = () => { modal.hidden = true; card.innerHTML = ''; const f = onClose; onClose = null; f?.(); };
+
+  /** Tauri 的 WebView 里 window.confirm 不可用（直接返回 false），所以自己画确认框 */
+  function ask(msg, okLabel) {
+    return new Promise((resolve) => {
+      show(`
+        <div class="cm-head"><b>${esc(t('cir.confirmTitle'))}</b><button type="button" class="icon ghost cm-x">×</button></div>
+        <p class="cm-msg">${esc(msg)}</p>
+        <div class="cm-row"><button type="button" class="ghost-btn cm-no">${esc(t('cir.cancel'))}</button><button type="button" class="ghost-btn danger cm-yes">${esc(okLabel)}</button></div>`, () => {
+        onClose = () => resolve(false);
+        card.querySelector('.cm-x').onclick = close;
+        card.querySelector('.cm-no').onclick = close;
+        const yes = card.querySelector('.cm-yes');
+        yes.onclick = () => { onClose = () => resolve(true); close(); };
+        yes.focus();
+      });
+    });
+  }
   modal.addEventListener('mousedown', (e) => { if (e.target === modal) close(); });
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !modal.hidden) close(); });
   const err = (msg) => { const el = card.querySelector('.form-error'); if (el) { el.textContent = msg; el.hidden = !msg; } };
@@ -317,12 +316,12 @@ export function createCircleShell(o) {
         render();
         close();
       };
-      card.querySelector('.cm-leave').onclick = () => {
-        if (!confirm(t('cir.leaveConfirm', { name: displayName(c) }))) return;
-        close();
-        removeCircle(c);
-      };
+      card.querySelector('.cm-leave').onclick = () => { close(); confirmLeave(c); };
     });
+  }
+
+  async function confirmLeave(c) {
+    if (await ask(t('cir.leaveConfirm', { name: displayName(c) }), t('cir.leave'))) removeCircle(c);
   }
 
   function openAccount() {
@@ -391,7 +390,17 @@ export function createCircleShell(o) {
       busyElsewhere: () => circles.some((c) => c.id !== id && c.phase !== 'idle'),
       isFocus: () => active?.id === id,
       appFocused: () => document.hasFocus(),
-      requestLeave() { const c = byId(id); if (c) openDetail(c); },
+      requestLeave() { const c = byId(id); if (c) confirmLeave(c); },
+      list: () => ({ list: listData(), max: circles.length >= MAX_CIRCLES }),
+      select(target) { const c = byId(target); if (c && c !== active) select(c); },
+      openDetail(target) { const c = byId(target); if (c) openDetail(c); },
+      openAdd: () => openAdd('create'),
+      openAccount,
+      // iframe 里调不到 Tauri IPC：按住标题栏时由顶层窗口发起拖动
+      async startDrag() {
+        if (!base.inTauri) return;
+        try { const { getCurrentWindow } = await import('@tauri-apps/api/window'); await getCurrentWindow().startDragging(); } catch { /* ignore */ }
+      },
       theme(th) {
         document.documentElement.dataset.theme = th;
         for (const c of circles) { try { c.frame.contentDocument.documentElement.dataset.theme = th; } catch { /* ignore */ } }

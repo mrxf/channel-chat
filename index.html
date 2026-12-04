@@ -131,6 +131,11 @@
           <div class="nav-item" id="nav-shelf">◫ <span data-i18n="side.library">资料库</span><b class="nav-count" id="shelf-count" hidden></b></div>
           <div class="nav-item">⚙ <span data-i18n="side.automations">自动化工作流</span></div>
         </nav>
+        <!-- 多项目：所有项目都在这里切换（单项目旧模式下隐藏） -->
+        <div class="agents" id="agents" hidden>
+          <div class="agents-title"><span data-i18n="side.agents">Agent 空间</span><button type="button" class="agents-add" id="agents-add" data-i18n-title="cir.addTitle" title="新建或加入项目">＋</button></div>
+          <ul class="agents-list" id="agents-list"></ul>
+        </div>
         <div class="recents-title" data-i18n="side.recents">最近对话</div>
         <ul class="recents" id="recents"></ul>
         <div class="side-foot">

@@ -338,6 +338,10 @@ const DICT = {
     'upd.defaultNotes': '常规体验优化与问题修复。',
   
     // 多圈子（桌面端叫「项目」）
+    'side.agents': 'Agent 空间',
+    'cir.detail': '项目详情',
+    'cir.confirmTitle': '确认',
+    'cir.cancel': '取消',
     'call.errBusyElsewhere': '你正在另一个项目里通话，先挂断再发起',
     'cir.emptyTitle': '还没有项目',
     'cir.emptySub': '新建一个项目，把项目号发给同事；或者输入别人给你的项目号加入。可以同时加入多个项目。',
@@ -707,6 +711,10 @@ const DICT = {
     'upd.defaultNotes': 'General improvements and bug fixes.',
   
     // multi-circle (shown as projects)
+    'side.agents': 'Agent spaces',
+    'cir.detail': 'Project details',
+    'cir.confirmTitle': 'Confirm',
+    'cir.cancel': 'Cancel',
     'call.errBusyElsewhere': 'You are on a call in another project — hang up first',
     'cir.emptyTitle': 'No projects yet',
     'cir.emptySub': 'Create a project and share its code, or join with a code someone gave you. You can be in several projects at once.',

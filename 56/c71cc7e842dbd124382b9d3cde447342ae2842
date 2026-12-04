@@ -1,0 +1,33 @@
+src/call.js
+  s_5a50fd21bb70c7::t_7b10d371b0be40 48,281,537-538
+src/circles.js
+  s_5a50fd21bb70c7::t_bd05d99b6623a1 1-405
+src/identity.js
+  s_5a50fd21bb70c7::t_c309fd4abffc57 1-56
+src/native.js
+  s_5a50fd21bb70c7::t_4ed3aa2ebec3cb 15,203-218
+src/shelf.js
+  s_5a50fd21bb70c7::t_bf076e390a4909 183-185,192-193,398
+src/i18n.js
+  s_5a50fd21bb70c7::t_3baa17897e8f33 12,31-34,40-43,45,48,52-53,339-373,381,400-403,409-412,414,417,421-422,708-742
+src/main.js
+  s_5a50fd21bb70c7::t_2bb1e62d2bada6 6-11,32-40,60,401-412,414-417,426,433-435,449,451-452,455-456,461,463,466,475-488,490-515,517-536,553,740-741,913,920-924,926-927,1089,1485,1488-1489,1547-1549,1623,1634,1691-1692,1760,1772,1807,2643,2867-2873,2876
+src/style.css
+  s_5a50fd21bb70c7::t_a93743508c5afc 826-884
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.4.1",
+  "base_commit_sha": "56c71cc7e842dbd124382b9d3cde447342ae2842",
+  "prompts": {},
+  "sessions": {
+    "s_5a50fd21bb70c7": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "77b1795f-9a2a-4f2c-b549-336f93c667b9",
+        "model": "unknown"
+      },
+      "human_author": "mrxf <zhshy123@foxmail.com>"
+    }
+  }
+}

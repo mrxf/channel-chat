@@ -1,0 +1,79 @@
+.gitignore
+  s_372c561329e2f6::t_1923b47d4b37cc 8
+mobile/android/app/src/main/AndroidManifest.xml
+  s_372c561329e2f6::t_06fa2cadb3439a 32
+mobile/android/app/src/main/kotlin/com/agentworkspace/agent_mobile/KeepAliveService.kt
+  s_372c561329e2f6::t_c1965aa3d5e29e 164
+mobile/android/app/src/main/res/drawable-night/ic_splash_star.xml
+  s_372c561329e2f6::t_f3648c238f7c1b 1-6
+mobile/android/app/src/main/res/drawable/ic_launcher_foreground.xml
+  s_372c561329e2f6::t_25200a4f336525 3-6
+mobile/android/app/src/main/res/drawable/ic_launcher_monochrome.xml
+  s_372c561329e2f6::t_af447cf6b2efa2 3-6
+mobile/android/app/src/main/res/drawable/ic_splash_star.xml
+  s_372c561329e2f6::t_55bcf7a9c49ac0 2-5
+mobile/android/app/src/main/res/drawable/ic_stat_agent.xml
+  s_372c561329e2f6::t_75c5a6fa9cb3e1 3-5
+mobile/android/app/src/main/res/values-night/colors.xml
+  s_372c561329e2f6::t_dd325a00753992 3
+mobile/android/app/src/main/res/values/colors.xml
+  s_372c561329e2f6::t_b5637c246d13b7 3-4
+mobile/lib/chat/chat_controller.dart
+  s_372c561329e2f6::t_60e046fd3f0034 130-142,234-235,1018,1020
+mobile/lib/core/native.dart
+  s_372c561329e2f6::t_20089877fc5ff9 169
+mobile/lib/core/prefs.dart
+  s_372c561329e2f6::t_3b9ab575205ff7 55-84
+mobile/lib/folio/article_page.dart
+  s_372c561329e2f6::t_072ffd29870843 1-345
+mobile/lib/folio/articles.dart
+  s_372c561329e2f6::t_48e2757233371c 1-266
+mobile/lib/folio/common.dart
+  s_372c561329e2f6::t_15ef43388ab98c 1-156
+mobile/lib/folio/inbox_page.dart
+  s_372c561329e2f6::t_08f25495bcee38 1-294
+mobile/lib/folio/library_page.dart
+  s_372c561329e2f6::t_79d8a4954f7373 1-108
+mobile/lib/folio/me_page.dart
+  s_372c561329e2f6::t_25bbb20368d769 1,3,6-11,13-14,16-18,23-61,63-67,70-78,81-85,87-112,116-170,174-176,178-181,186-197,200-203
+mobile/lib/folio/search_page.dart
+  s_372c561329e2f6::t_89eeca99910325 1-105
+mobile/lib/main.dart
+  s_372c561329e2f6::t_8ac3b50a32f683 7-8,29,42,44,48-55,57-58,63-96
+mobile/lib/ui/chat_page.dart
+  s_372c561329e2f6::t_1ff722c478eb70 1,24,27-28,55-58,87,97,116,162,172,359,362,367,448,478,490,501-502,543,552,635,644,713
+mobile/lib/ui/login_page.dart
+  s_372c561329e2f6::t_0c0d3e8e81f414 69,145,221,257-259,261,264,272-281,283,285,287,306,326,333,337,350,416,457
+mobile/lib/ui/messages.dart
+  s_372c561329e2f6::t_d1f7234e4e9f1b 186-188
+mobile/lib/ui/settings_page.dart
+  s_372c561329e2f6::t_7b03158213cbe5 240-246
+mobile/lib/ui/theme.dart
+  s_372c561329e2f6::t_94f28eccf211fc 1,5,41-42,44-48,58-61,197-207
+mobile/test/interop_test.dart
+  s_372c561329e2f6::t_e6ec6dee21df85 48
+mobile/test/notify_test.dart
+  s_372c561329e2f6::t_7af9712405c46f 41,47-49,55,65,77
+mobile/lib/folio/discover_page.dart
+  s_372c561329e2f6::t_cd14c894a4cf43 1-293
+mobile/lib/folio/shell.dart
+  s_372c561329e2f6::t_b7a4f4be8f1e48 1-159
+mobile/pubspec.yaml
+  s_372c561329e2f6::t_ba48eff3c14738 2,73-76
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.4.1",
+  "base_commit_sha": "bb166e9520977049113c35d2d83086dba802c09f",
+  "prompts": {},
+  "sessions": {
+    "s_372c561329e2f6": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "f5d02ce0-b19a-4cca-be1d-9cbfc7822cf0",
+        "model": "unknown"
+      },
+      "human_author": "mrxf <zhshy123@foxmail.com>"
+    }
+  }
+}

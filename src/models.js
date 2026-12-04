@@ -14,10 +14,40 @@ export function resolveModel(id) {
   return MODELS.find((m) => m.id === id) || MODELS.find((m) => m.id === DEFAULT_MODEL) || MODELS[0];
 }
 
-export function createModelPicker({ btnEl, popEl, initialModel, onSelect }) {
+const REAL_DOTS = ['#d97757', '#3b82f6', '#10b981', '#a855f7', '#f59e0b', '#ec4899', '#14b8a6'];
+const dotOf = (id) => REAL_DOTS[[...id].reduce((a, c) => (a * 31 + c.charCodeAt(0)) >>> 0, 7) % REAL_DOTS.length];
+
+/**
+ * real = 圈子里配置好的真实模型（{ models, value, onPick }），为 null 时显示伪装用的固定列表。
+ * onConfig：浮层底部「配置模型服务」入口。
+ */
+export function createModelPicker({ btnEl, popEl, initialModel, onSelect, onConfig }) {
   let current = resolveModel(initialModel).id;
+  let real = null;
+  const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+
+  function renderReal() {
+    const v = real.value;
+    if (btnEl) {
+      btnEl.title = t('composer.modelTitle');
+      btnEl.innerHTML = `<i class="model-dot" style="background:${dotOf(v)}"></i><span>${esc(v)}</span><svg class="model-chev" viewBox="0 0 12 12" width="11" height="11" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 4.5L6 7.5L9 4.5"/></svg>`;
+    }
+    if (popEl) {
+      popEl.innerHTML = `
+        <div class="model-pop-head">${t('composer.modelMenuTitle')}</div>
+        <div class="model-list">
+          ${real.models.map((id) => `<button type="button" class="model-opt${id === v ? ' active' : ''}" data-model="${esc(id)}">
+              <i class="model-dot" style="background:${dotOf(id)}"></i>
+              <span class="model-opt-main"><b>${esc(id)}</b></span>
+              <span class="model-check">${id === v ? '✓' : ''}</span>
+            </button>`).join('')}
+        </div>
+        <button type="button" class="model-cfg">${t('ai.cfgEntry')}</button>`;
+    }
+  }
 
   function render() {
+    if (real) { renderReal(); return; }
     const m = resolveModel(current);
     if (btnEl) {
       btnEl.title = t('composer.modelTitle');
@@ -39,14 +69,23 @@ export function createModelPicker({ btnEl, popEl, initialModel, onSelect }) {
               <span class="model-check">${active ? '✓' : ''}</span>
             </button>`;
           }).join('')}
-        </div>`;
+        </div>
+        <button type="button" class="model-cfg">${t('ai.cfgEntry')}</button>`;
     }
   }
 
   if (popEl) {
     popEl.addEventListener('click', (e) => {
+      if (e.target.closest('.model-cfg')) { popEl.hidden = true; onConfig?.(); return; }
       const opt = e.target.closest('.model-opt');
       if (!opt) return;
+      if (real) {
+        real.value = opt.dataset.model;
+        render();
+        popEl.hidden = true;
+        real.onPick(real.value);
+        return;
+      }
       const picked = resolveModel(opt.dataset.model);
       current = picked.id;
       render();
@@ -60,6 +99,8 @@ export function createModelPicker({ btnEl, popEl, initialModel, onSelect }) {
   return {
     get value() { return current; },
     set(id) { current = resolveModel(id).id; render(); },
+    /** 切到真实模型列表 / 切回伪装列表（null） */
+    setReal(r) { real = r && r.models.length ? r : null; render(); },
     render,
   };
 }

@@ -208,6 +208,8 @@
         <div class="scroll" id="scroll">
           <div id="threads"></div>
           <div class="thread" id="decoy" hidden></div>
+          <!-- 伪装页里的真实 AI 对话（圈子共享的模型服务，记录只存本机） -->
+          <div class="thread ai-thread" id="ai" hidden></div>
         </div>
 
         <!-- 书摊（资料库）：挂本地小说给同房间的人借阅；老板键立即收起 -->
@@ -313,6 +315,10 @@
           <div class="row">
             <span><em class="plain-em" data-i18n="set.blur">切走窗口自动伪装</em><small data-i18n="set.blurSub">失去焦点时自动切到老板键伪装页</small></span>
             <input type="checkbox" id="blur-hide" class="switch" />
+          </div>
+          <div class="row">
+            <span><em class="plain-em" data-i18n="set.llm">模型服务</em><small data-i18n="set.llmSub">圈子共享的 OpenAI 兼容接口，新建对话即可真实使用</small></span>
+            <button type="button" class="chip llm-cfg-btn" id="llm-cfg-btn">配置</button>
           </div>
           <div class="row">
             <span><em class="plain-em" data-i18n="set.persona">工作区伪装场景</em><small data-i18n="set.personaSub">按工种切换假历史记录、后台任务与伪装页</small></span>

@@ -1,4 +1,5 @@
 mod discovery;
+mod llm;
 mod picker;
 mod media_perm;
 mod prefs;
@@ -55,6 +56,7 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .manage(vault::Vault::default())
         .manage(picker::PickerState::default())
+        .manage(llm::LlmState::default())
         .manage(relay::RelayState::default())
         .manage(updater::UpdaterState::default())
         .register_uri_scheme_protocol(vault::SCHEME, vault::protocol)
@@ -76,6 +78,12 @@ pub fn run() {
             updater::update_restart,
             picker::pick_texts,
             picker::read_picked,
+            llm::llm_models,
+            llm::llm_chat,
+            llm::llm_cancel,
+            llm::store_get,
+            llm::store_set,
+            llm::store_delete,
             updater::update_open_url,
             vault::media_put,
             vault::media_drop,
@@ -135,6 +143,9 @@ pub fn run() {
         if let RunEvent::Exit = event {
             if let Some(r) = app.try_state::<relay::RelayState>() {
                 r.shutdown();
+            }
+            if let Some(l) = app.try_state::<llm::LlmState>() {
+                l.shutdown();
             }
         }
         let _ = (app, event);

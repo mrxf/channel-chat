@@ -11,6 +11,9 @@ let notifyMod = null;
 const loadNotify = async () => (notifyMod ??= await import('@tauri-apps/plugin-notification'));
 
 const PREFS_KEY = 'agent.prefs.v1';
+const base_aborts = {}; // 浏览器调试：进行中的大模型请求
+let devId = null;
+const deviceId = async () => (devId ??= inTauri ? await invoke('device_id') : 'browser-dev');
 
 const base = {
   inTauri,
@@ -205,6 +208,82 @@ const base = {
 
   async restartToUpdate() {
     if (inTauri) await invoke('update_restart');
+  },
+
+  /* ---------- 大模型服务（兼容 OpenAI 接口）：Tauri 里由 Rust 调 curl 发请求，浏览器调试时直接 fetch ---------- */
+
+  /** 拉取模型 ID 列表 */
+  async llmModels(base, key) {
+    if (inTauri) return await invoke('llm_models', { base, key });
+    const r = await fetch(`${base.replace(/\/+$/, '')}/models`, { headers: key ? { Authorization: `Bearer ${key}` } : {} });
+    const j = await r.json().catch(() => null);
+    if (!r.ok) throw `HTTP ${r.status}${j?.error?.message ? ': ' + j.error.message : ''}`;
+    return [...new Set((j?.data || []).map((m) => m.id).filter(Boolean))].sort();
+  },
+
+  /** 流式对话：onEvent({k:'d'|'r', t})；用 llmCancel(id) 取消，取消时抛出 'cancelled' */
+  async llmChat(id, base, key, body, onEvent) {
+    if (inTauri) {
+      const ch = new Channel();
+      ch.onmessage = onEvent;
+      await invoke('llm_chat', { id, base, key, body: JSON.stringify(body), onEvent: ch });
+      return;
+    }
+    const ctl = new AbortController();
+    base_aborts[id] = ctl;
+    try {
+      const r = await fetch(`${base.replace(/\/+$/, '')}/chat/completions`, {
+        method: 'POST', signal: ctl.signal,
+        headers: { 'Content-Type': 'application/json', ...(key ? { Authorization: `Bearer ${key}` } : {}) },
+        body: JSON.stringify({ ...body, stream: true }),
+      });
+      if (!r.ok) { const j = await r.json().catch(() => null); throw `HTTP ${r.status}${j?.error?.message ? ': ' + j.error.message : ''}`; }
+      const rd = r.body.getReader();
+      const dec = new TextDecoder();
+      let buf = '';
+      for (;;) {
+        const { done, value } = await rd.read();
+        if (done) break;
+        buf += dec.decode(value, { stream: true });
+        const lines = buf.split('\n');
+        buf = lines.pop();
+        for (const l of lines) {
+          const d = l.startsWith('data:') ? l.slice(5).trim() : '';
+          if (!d || d === '[DONE]') continue;
+          try {
+            const delta = JSON.parse(d).choices?.[0]?.delta || {};
+            if (delta.reasoning_content) onEvent({ k: 'r', t: delta.reasoning_content });
+            if (delta.content) onEvent({ k: 'd', t: delta.content });
+          } catch { /* ignore */ }
+        }
+      }
+    } catch (e) {
+      throw ctl.signal.aborted ? 'cancelled' : e;
+    } finally {
+      delete base_aborts[id];
+    }
+  },
+
+  llmCancel(id) {
+    if (inTauri) invoke('llm_cancel', { id }).catch(() => {});
+    else base_aborts[id]?.abort();
+  },
+
+  /** 本机加密存储（对话记录、共享的模型配置）：内容用本机密钥加密后再落盘 */
+  async storeGet(name) {
+    try {
+      const blob = inTauri ? await invoke('store_get', { name }) : localStorage.getItem(`agent.store.${name}`);
+      return blob ? openLocal(blob, await deviceId()) : null;
+    } catch { return null; }
+  },
+  async storeSet(name, value) {
+    const blob = sealLocal(value, await deviceId());
+    if (inTauri) await invoke('store_set', { name, value: blob });
+    else localStorage.setItem(`agent.store.${name}`, blob);
+  },
+  storeDelete(name) {
+    if (inTauri) invoke('store_delete', { name }).catch(() => {});
+    else localStorage.removeItem(`agent.store.${name}`);
   },
 
   openReleaseUrl(url = '') {

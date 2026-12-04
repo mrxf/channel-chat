@@ -89,7 +89,7 @@ pub struct UpdateProgress {
     pub percent: u8,
 }
 
-fn cmd_quiet(prog: &str) -> Command {
+pub(crate) fn cmd_quiet(prog: &str) -> Command {
     #[allow(unused_mut)]
     let mut c = Command::new(prog);
     #[cfg(target_os = "windows")]
@@ -176,7 +176,7 @@ fn parse_win_reg_proxy(text: &str) -> Option<String> {
 }
 
 /// 检测系统代理（GUI 应用从 Finder / 开始菜单启动时无终端代理环境变量，需读取系统代理配置以访问 GitHub）
-fn detect_system_proxy() -> Option<String> {
+pub(crate) fn detect_system_proxy() -> Option<String> {
     for key in ["HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy", "HTTP_PROXY", "http_proxy"] {
         if let Ok(v) = std::env::var(key) {
             let t = v.trim();

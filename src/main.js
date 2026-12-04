@@ -18,6 +18,8 @@ import { SERVER_LIST_URL, DEFAULT_PORT, MAX_ACTION_LEN } from './config.js';
 import { DEFAULT_LANG, t, setLang, getLang, applyDomI18n } from './i18n.js';
 import { createLanModule } from './lan.js';
 import { DEFAULT_MODEL, createModelPicker } from './models.js';
+import { createLlm } from './llm.js';
+import { createAiThread, openLlmConfig } from './llm-ui.js';
 
 const $ = (s) => document.querySelector(s);
 // 客户端能力：旧版客户端的 hello/hi 不带 caps。media = 能收附件，dm = 支持私聊，audio = 支持语音，call = 支持 1v1 实时通话
@@ -60,6 +62,9 @@ const state = {
   circleName: '', focus: true, // 多圈子：圈子名（在 hello/hi 里同步）；是否是当前打开的圈子
   receipts: new Map(), // 会话 → 待发送的已读回执
   acked: new Map(),    // 会话 → 最近已读的消息 ID（断线重连后补发回执，避免对方卡未读）
+  ai: null,            // 伪装页里正在看的真实 AI 对话 ID（'new' = 新对话），null = 假对话
+  lastAt: new Map(),   // 会话 → 最近一条消息的时间（侧栏排序用）
+  enteredAt: 0,
 };
 
 // 所有跨函数引用的模块级状态统一在顶部初始化，彻底杜绝 ES Module TDZ（暂时性死区）异常
@@ -609,6 +614,91 @@ const shelfView = createShelfView({
   sendCard: (conv, card, text) => sendCard(conv, card, text),
 });
 
+/* ---------------- 真实大模型对话（圈子共享模型配置，对话记录只存本机） ---------------- */
+const llm = createLlm({
+  send: (obj, to) => send(obj, to),
+  native,
+  myCid: () => state.cid,
+  nameOf: (cid) => state.members.get(cid)?.name || '',
+  onChange: (why, x) => onLlmChange(why, x),
+});
+const aiThread = createAiThread($('#ai'), { llm, mark, esc, toast: (s) => toast(s), onRetry: (id) => { llm.retry(id); syncAiComposer(); } });
+let aiDraftModel = '';
+/** 老板键默认切到哪：有真实对话就是最近那条，否则是假对话 */
+const coverConv = () => (llm.convs[0]?.id || null);
+const aiShowing = () => state.boss && !!state.ai;
+
+function onLlmChange(why, x) {
+  if (!state.entered) return;
+  if (why === 'stream') {
+    if (aiShowing() && state.ai === x.id) {
+      const el = $('#scroll');
+      const near = el.scrollHeight - el.scrollTop - el.clientHeight < 160;
+      aiThread.update(x.id, x.msg);
+      if (near) scrollDown();
+      if (x.done) syncAiComposer();
+    }
+    return;
+  }
+  if (why === 'load' && state.ws?.readyState === WebSocket.OPEN) llm.onJoined();
+  if (why === 'cfg' && x?.from) toast(t(x.cleared ? 'ai.cfgClearedBy' : 'ai.cfgUpdatedBy', { who: labelOf(x.from).text }));
+  // 正在看的对话被删了
+  if (state.ai && state.ai !== 'new' && !llm.conv(state.ai)) {
+    state.ai = coverConv() || (llm.configured() ? 'new' : null);
+    if (state.boss) { setBoss(true, state.ai); aiThread.render(state.ai); }
+  } else if (aiShowing() && (why === 'load' || why === 'cfg')) aiThread.render(state.ai);
+  renderRecents(true);
+  syncAiComposer();
+  renderLlmRow();
+}
+
+/** 输入框右下角：真实对话里显示圈子配置的模型；正在生成时发送键变成停止键 */
+function syncAiComposer() {
+  const cfg = llm.cfg;
+  if (aiShowing() && cfg && cfg.models.length) {
+    const c = state.ai !== 'new' ? llm.conv(state.ai) : null;
+    const value = cfg.models.includes(c?.model) ? c.model : (cfg.models.includes(aiDraftModel) ? aiDraftModel : cfg.def);
+    modelPicker.setReal({ models: cfg.models, value, onPick: (m) => { if (c) llm.setModel(c.id, m); else aiDraftModel = m; } });
+  } else {
+    modelPicker.setReal(null);
+  }
+  const busy = aiShowing() && state.ai !== 'new' && llm.busy(state.ai);
+  const btn = $('#send');
+  btn.classList.toggle('stop', busy);
+  btn.textContent = busy ? '■' : '↑';
+  btn.title = busy ? t('ai.stop') : '';
+}
+
+function aiSubmit(text) {
+  if (!llm.configured()) { toast(t('ai.notConfigured')); openConfig(); return false; }
+  const model = state.ai !== 'new' ? llm.conv(state.ai)?.model : aiDraftModel;
+  const id = llm.send(state.ai === 'new' ? null : state.ai, text, model);
+  if (!id) return false;
+  if (id !== state.ai) { state.ai = id; aiDraftModel = ''; }
+  aiThread.render(id);
+  renderRecents(true);
+  syncAiComposer();
+  scrollDown();
+  return true;
+}
+
+function openConfig() {
+  if (!state.entered) return;
+  closePops();
+  openLlmConfig({
+    llm, esc, native, toast: (s) => toast(s), myName: () => state.name,
+    fmtTime: (ms) => new Date(ms).toLocaleString(getLang() === 'en' ? 'en-US' : 'zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }),
+  });
+}
+
+function renderLlmRow() {
+  const b = $('#llm-cfg-btn');
+  if (!b) return;
+  const cfg = llm.cfg;
+  b.textContent = cfg ? t('ai.cfgOn', { n: cfg.models.length }) : t('ai.cfgOff');
+  b.classList.toggle('on', !!cfg);
+}
+
 /* ---------------- 书 / 文章推荐卡片（旧版客户端只看到 text） ---------------- */
 function cleanCard(c) {
   if (!c || typeof c !== 'object' || (c.k !== 'book' && c.k !== 'article') || !CID_RE.test(c.owner)) return null;
@@ -642,6 +732,7 @@ const modelPicker = createModelPicker({
   btnEl: $('#model-btn'),
   popEl: $('#model-pop'),
   initialModel: prefs.model,
+  onConfig: () => openConfig(),
   onSelect: (modelId) => {
     prefs.model = modelId;
     savePrefs();
@@ -661,8 +752,11 @@ function enterMain() {
   $('#build-time').textContent = t('set.buildTime', { time: __BUILD_TIME__ });
   lan.renderUI();
   lan.refreshStatus();
+  state.enteredAt = Date.now();
+  llm.load(fp, state.cid);
   renderPersonaOptions();
   renderPersona();
+  renderLlmRow();
   applyCfgUI();
   applyRunner();
   renderActions();
@@ -805,6 +899,7 @@ function connect(first = false) {
           updateCount(m.count);
           send({ t: 'hello', caps: CAPS, v: APP_VERSION, ...cnField() });
           if (shelfOn()) shelf.onJoined();
+          if (llm.loaded) llm.onJoined();
           // 重连后几秒内没回来的人视为已离线：不再等他们的旧消息回执，之后再进来也正常提示 connected
           setTimeout(() => {
             if (gen !== connGen) return;
@@ -979,6 +1074,10 @@ function onInner(from, m) {
     if (m.dm === undefined && shelfOn()) shelf.onMessage(p, from, m);
     return;
   }
+  if (m.t === 'llm') { // 圈子共享的模型配置（只认群发的）
+    if (m.dm === undefined) llm.onMessage(p, from, m);
+    return;
+  }
   switch (m.t) {
     case 'hello': // 新人进来：回 hi 并同步设置
     case 'hi':
@@ -991,6 +1090,7 @@ function onInner(from, m) {
       if (m.t === 'hello') {
         send({ t: 'hi', cfg: state.cfg, caps: CAPS, v: APP_VERSION, ...cnField() }, from);
         if (shelfOn()) shelf.onHello(from);
+        llm.onHello(from);
         if (!isNew) resendAcked(p, from); // 对方断线重连：补发最近已读回执
       } else {
         if (!state.cfgTouched && m.cfg) { setCfg(m.cfg, false); state.cfgTouched = true; }
@@ -1196,6 +1296,8 @@ function addItem(it) {
       <div class="msg-foot agent-foot">${clr}</div>`;
   }
   it.el = el;
+  state.lastAt.set(it.conv, Date.now());
+  if (llm.convs.length) renderRecents(true); // 有真实 AI 对话时侧栏按最近活动排序
   if (it.mine && it.kind === 'msg') renderReceipt(it);
   threadOf(it.conv).appendChild(el);
   state.items.push(it);
@@ -1639,6 +1741,9 @@ function leave() {
     runner.stop();
     shelf.onLeave();
     shelfView.reset();
+    llm.reset();
+    state.ai = null;
+    state.lastAt.clear();
     native.setUnread(0); state.unread = 0;
     $('#threads').innerHTML = '';
     closePops();
@@ -1665,8 +1770,10 @@ input.addEventListener('keydown', (e) => {
 
 $('#composer').onsubmit = (e) => {
   e.preventDefault();
+  if (aiShowing() && state.ai !== 'new' && llm.busy(state.ai)) { llm.stop(state.ai); return; } // 停止生成
   const text = input.value.trim();
   if (!text) return;
+  if (state.boss && state.ai) { if (aiSubmit(text)) { input.value = ''; autosize(); } return; } // 真实 AI 对话：只发给模型服务，不进圈子
   if (state.boss) { decoyAgent.send(text); input.value = ''; autosize(); return; } // 伪装页：只进假对话，绝不发出
   if (text.startsWith('/') && command(text)) { input.value = ''; autosize(); return; }
   const conv = state.active;
@@ -1697,7 +1804,9 @@ function command(text) {
 /* ================================================================
  *  伪装（老板键）
  * ================================================================ */
-function setBoss(on) {
+/** ai：伪装页里显示哪条真实 AI 对话（'new' = 新对话，null = 假对话）；不传则沿用当前的 / 默认最近一条 */
+function setBoss(on, ai) {
+  state.ai = on ? (ai !== undefined ? ai : (state.boss ? state.ai : coverConv())) : null;
   state.boss = on;
   circleHost?.boss(on);
   if (circleHost) $('#agents').hidden = on; // 伪装页不露出项目名
@@ -1705,15 +1814,26 @@ function setBoss(on) {
   callMgr.setBossHidden(on);
   syncCallUI();
   $('#threads').hidden = on;
-  $('#decoy').hidden = !on;
-  const target = on ? $('#recents li.fake') : [...$('#recents').children].find((li) => li.dataset.conv === state.active);
-  document.querySelectorAll('#recents li').forEach((li) => li.classList.toggle('active', li === target));
-  if (target) $('#title').textContent = target.querySelector('.r-name')?.textContent || target.textContent;
+  $('#decoy').hidden = !on || !!state.ai;
+  $('#ai').hidden = !on || !state.ai;
+  if (on && state.ai && aiThread.shown !== state.ai) aiThread.render(state.ai);
+  syncSideActive();
+  syncAiComposer();
   renderHeader();
   renderUpdateBadges();
   updateWipeBtn();
   if (on) { closePops(); closeUpdModal(); shelfView.close(); }
   scrollDown();
+}
+
+/** 侧栏高亮当前条目，标题跟着变 */
+function syncSideActive() {
+  const kids = [...$('#recents').children];
+  const target = !state.boss ? kids.find((li) => li.dataset.conv === state.active)
+    : state.ai ? kids.find((li) => li.dataset.ai === state.ai) : $('#recents li.fake');
+  kids.forEach((li) => li.classList.toggle('active', li === target));
+  if (state.boss && state.ai === 'new') $('#title').textContent = t('ai.newChat');
+  else if (target) $('#title').textContent = target.querySelector('.r-name')?.textContent || target.textContent;
 }
 
 /** 切换会话：群聊 / 和某人的私聊 */
@@ -1746,11 +1866,18 @@ $('#recents').onclick = (e) => {
   const li = e.target.closest('li');
   if (!li || li.classList.contains('editing')) return;
   if (e.target.closest('.r-edit')) { renameRecent(li); return; }
+  const del = e.target.closest('.r-del');
+  if (del) { // 点两下才删
+    if (!del.classList.contains('armed')) { del.classList.add('armed'); del.textContent = t('ai.del'); setTimeout(() => { del.classList.remove('armed'); del.textContent = '✕'; }, 2500); return; }
+    llm.remove(li.dataset.ai);
+    return;
+  }
+  if (li.dataset.ai) { setBoss(true, li.dataset.ai); $('#input').focus(); return; }
   if (li.dataset.conv) switchConv(li.dataset.conv);
-  else setBoss(true);
+  else setBoss(true, null);
 };
 $('#recents').ondblclick = (e) => { if (!e.target.closest('input')) renameRecent(e.target.closest('li')); };
-$('#new-task').onclick = () => setBoss(true);
+$('#new-task').onclick = () => { setBoss(true, llm.configured() ? 'new' : null); $('#input').focus(); };
 $('#nav-shelf').onclick = () => { if (state.boss) setBoss(false); shelfView.toggle(); };
 $('#collapse').onclick = () => document.body.classList.add('side-collapsed');
 $('#expand').onclick = () => document.body.classList.remove('side-collapsed');
@@ -2550,7 +2677,8 @@ function dmList() {
     .sort((a, b) => a.seq - b.seq);
 }
 
-function renderRecents() {
+/** light = 只重排侧栏（新消息、AI 对话变化），不动伪装页的其它状态 */
+function renderRecents(light = false) {
   if (document.querySelector('#recents li.editing')) return; // 正在改名，改完会重新渲染
   const names = prefs.recentNames[prefs.persona]?.names || {};
   const dms = dmList();
@@ -2558,18 +2686,32 @@ function renderRecents() {
   const L = labels();
   const edit = `<b class="r-badge" hidden></b><button class="r-edit" title="${esc(t('side.rename'))}" tabindex="-1">✎</button>`;
   const row = (attrs, cls, name, extra = '') => `<li class="${cls}" ${attrs} title="${esc(t('side.dblclickRename'))}"><span class="r-name">${esc(name)}</span>${extra}${edit}</li>`;
-  $('#recents').innerHTML = [
-    row(`data-conv="${GROUP}" data-i="0"`, '', names[0] || recentDefaults[0]),
+  const lastAt = (conv) => state.lastAt.get(conv) || state.enteredAt;
+  // 真实会话（群聊、私聊）和 AI 对话按最近活动排序；群聊最多排到第 3 位，不会被 AI 对话顶到下面去
+  const real = [
+    { at: lastAt(GROUP), group: true, html: row(`data-conv="${GROUP}" data-i="0"`, '', names[0] || recentDefaults[0]) },
     ...dms.map((p) => {
       const l = L.get(p.cid);
       const tag = `<span class="r-tag" style="--c:${l.color}"><i></i>${esc(l.text)}</span>`;
-      return row(`data-conv="${dmConv(p.cid)}" data-dm="${esc(p.cid)}"`, `dm${p.online ? '' : ' offline'}`, prefs.dmNames[dmKey(p)] || defs.get(p.cid), tag);
+      return { at: lastAt(dmConv(p.cid)), html: row(`data-conv="${dmConv(p.cid)}" data-dm="${esc(p.cid)}"`, `dm${p.online ? '' : ' offline'}`, prefs.dmNames[dmKey(p)] || defs.get(p.cid), tag) };
     }),
-    ...recentDefaults.slice(1, 1 + fakeCount(dms.length)).map((tItem, j) =>
+    ...llm.convs.map((c) => ({
+      at: c.at,
+      html: row(`data-ai="${c.id}"`, 'ai', c.title || t('ai.untitled'),
+        `${llm.busy(c.id) ? '<span class="spin sm"></span>' : ''}<button class="r-del" title="${esc(t('ai.delTitle'))}" tabindex="-1">✕</button>`),
+    })),
+  ].sort((a, b) => b.at - a.at);
+  const gi = real.findIndex((x) => x.group);
+  if (gi > 2) real.splice(2, 0, ...real.splice(gi, 1));
+  const fakes = Math.max(llm.convs.length ? 0 : 1, fakeCount(dms.length) - llm.convs.length);
+  $('#recents').innerHTML = [
+    ...real.map((x) => x.html),
+    ...recentDefaults.slice(1, 1 + fakes).map((tItem, j) =>
       row(`data-i="${j + 1}"`, 'fake', names[j + 1] || tItem, j === 1 ? '<span class="spin sm"></span>' : '')),
   ].join('');
   updateBadges();
-  setBoss(state.boss); // 同步高亮和标题
+  if (light) syncSideActive();
+  else setBoss(state.boss); // 同步高亮和标题
 }
 
 /** 侧栏未读数（每个会话一个） */
@@ -2609,8 +2751,10 @@ function renameRecent(li) {
   if (!li || li.querySelector('input')) return;
   const dm = li.dataset.dm ? state.members.get(li.dataset.dm) : null;
   if (li.dataset.dm && !dm) return;
+  const ai = li.dataset.ai ? llm.conv(li.dataset.ai) : null;
+  if (li.dataset.ai && !ai) return;
   const i = Number(li.dataset.i);
-  const def = dm ? dmDefaults(dmList()).get(dm.cid) : recentDefaults[i];
+  const def = ai ? (ai.title || t('ai.untitled')) : dm ? dmDefaults(dmList()).get(dm.cid) : recentDefaults[i];
   const label = li.querySelector('.r-name');
   const input = document.createElement('input');
   input.className = 'r-input';
@@ -2628,7 +2772,9 @@ function renameRecent(li) {
     if (save) {
       const v = input.value.replace(/\s+/g, ' ').trim();
       const keep = v && v !== def; // 清空 = 恢复默认名称
-      if (dm) {
+      if (ai) {
+        if (keep) llm.rename(ai.id, v);
+      } else if (dm) {
         const k = dmKey(dm);
         delete prefs.dmNames[k];
         if (keep) prefs.dmNames[k] = v;
@@ -2694,6 +2840,7 @@ document.querySelectorAll('#label-seg button').forEach((b) => (b.onclick = () =>
   savePrefs(); setLabelSeg(); refreshLabels();
 }));
 setLabelSeg();
+$('#llm-cfg-btn').onclick = () => openConfig();
 $('#recents-reset').onclick = () => {
   delete prefs.recentNames[prefs.persona];
   prefs.dmNames = {};
@@ -2718,6 +2865,7 @@ function applyLanguage(lang, persist = false) {
   applyDomI18n();
   shell?.applyTexts();
   syncLangButtons();
+  if (state.entered) { renderLlmRow(); renderRecents(true); if (aiShowing()) aiThread.render(state.ai); syncAiComposer(); }
   renderRememberTexts();
   renderKeysAndWipeUI();
   renderPersonaOptions();

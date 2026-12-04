@@ -260,3 +260,15 @@ List<Block> toBlocks(String body, String fmt) {
   flush();
   return out;
 }
+
+/// 解码后的文字像不像正文：控制字符和无法识别的字符（U+FFFD）超过 1% 视为乱码 / 二进制（与桌面端 looksLikeText 一致）
+bool looksLikeText(String text) {
+  final sample = text.length > 200000 ? text.substring(0, 200000) : text;
+  if (sample.isEmpty) return false;
+  var bad = 0, n = 0;
+  for (final c in sample.runes) {
+    n++;
+    if (c == 0xfffd || (c < 32 && c != 9 && c != 10 && c != 13) || (c >= 0x7f && c < 0xa0)) bad++;
+  }
+  return bad / n < 0.01;
+}

@@ -164,7 +164,7 @@ class ShelfHub extends ChangeNotifier implements ShelfHook {
   Future<String?> mountFromPicker({bool article = false}) async {
     final picked = await Native.pickTexts();
     if (picked.isEmpty) return null;
-    var added = 0, skipped = 0, big = 0, long = 0;
+    var added = 0, skipped = 0, big = 0, long = 0, notText = 0;
     for (final p in picked) {
       if (mine.length >= maxBooks) {
         skipped++;
@@ -175,9 +175,18 @@ class ShelfHub extends ChangeNotifier implements ShelfHook {
         continue;
       }
       final name = p['name'] ?? '';
+      // 只收 txt / md 纯文本（原生层已按扩展名和文件头过滤一遍，这里再检查解码后的内容）
+      if (p['error'] == 'notText' || !RegExp(r'\.(txt|md|markdown)$', caseSensitive: false).hasMatch(name)) {
+        notText++;
+        continue;
+      }
       final text = normalizeText(p['text'] ?? '');
       if (text.isEmpty) {
         skipped++;
+        continue;
+      }
+      if (!looksLikeText(text)) {
+        notText++;
         continue;
       }
       if (text.length > maxBookChars) {
@@ -207,6 +216,7 @@ class ShelfHub extends ChangeNotifier implements ShelfHook {
       if (long > 0) '$long 篇超过 3 万字，可以挂成书籍',
       if (skipped > 0) '$skipped 本重复或为空',
       if (big > 0) '$big 本超过 20MB',
+      if (notText > 0) '$notText 个不是 txt / md 纯文本，已忽略',
     ];
     return parts.isEmpty ? null : parts.join('，');
   }
@@ -391,6 +401,7 @@ class ShelfHub extends ChangeNotifier implements ShelfHook {
       final gz = base64Decode(t.parts.join());
       final text = await compute(_inflate, gz);
       if (bookId(text) != t.meta.id) throw '校验失败';
+      if (!looksLikeText(text)) throw '不是文本'; // 对方改过的客户端也不能塞二进制进来
       if (!t.completer.isCompleted) t.completer.complete(text);
     } catch (_) {
       _fail(t, '正文校验失败，请重试');

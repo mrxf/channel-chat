@@ -158,7 +158,8 @@ class MainActivity : FlutterActivity() {
         val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
             addCategory(Intent.CATEGORY_OPENABLE)
             type = "*/*"
-            putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("text/plain", "text/markdown", "text/x-markdown", "application/octet-stream", "application/x-markdown"))
+            // 只是建议：有的文件管理器仍能选其他文件，所以 readText 里还会按扩展名和内容再检查一遍
+            putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("text/plain", "text/markdown", "text/x-markdown", "application/x-markdown"))
             putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
         }
         try {
@@ -194,6 +195,7 @@ class MainActivity : FlutterActivity() {
         contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
             if (c.moveToFirst() && !c.isNull(0)) name = c.getString(0)
         }
+        if (!Regex("""\.(txt|md|markdown)$""", RegexOption.IGNORE_CASE).containsMatchIn(name)) return mapOf("name" to name, "error" to "notText")
         val bytes = contentResolver.openInputStream(uri)?.use { s ->
             val buf = java.io.ByteArrayOutputStream()
             val chunk = ByteArray(64 * 1024)
@@ -207,9 +209,25 @@ class MainActivity : FlutterActivity() {
         }
         if (bytes == null) null
         else if (bytes.size > MAX_TEXT_BYTES) mapOf("name" to name, "error" to "tooLarge")
+        else if (isBinary(bytes)) mapOf("name" to name, "error" to "notText")
         else mapOf("name" to name, "text" to decodeText(bytes))
     } catch (_: Exception) {
         null
+    }
+
+    /** 可执行文件 / 压缩包 / 图片 / PDF / Office 等二进制：已知文件头，或前 64KB 有 NUL 字节（带 BOM 的 UTF-16 除外） */
+    private fun isBinary(b: ByteArray): Boolean {
+        val magic = listOf(
+            intArrayOf(0x4d, 0x5a), intArrayOf(0x7f, 0x45, 0x4c, 0x46),
+            intArrayOf(0xcf, 0xfa, 0xed, 0xfe), intArrayOf(0xce, 0xfa, 0xed, 0xfe), intArrayOf(0xfe, 0xed, 0xfa, 0xcf), intArrayOf(0xfe, 0xed, 0xfa, 0xce),
+            intArrayOf(0xca, 0xfe, 0xba, 0xbe), intArrayOf(0x50, 0x4b, 0x03, 0x04), intArrayOf(0x52, 0x61, 0x72, 0x21), intArrayOf(0x37, 0x7a, 0xbc, 0xaf),
+            intArrayOf(0x1f, 0x8b), intArrayOf(0x25, 0x50, 0x44, 0x46), intArrayOf(0x89, 0x50, 0x4e, 0x47), intArrayOf(0xff, 0xd8, 0xff),
+            intArrayOf(0x47, 0x49, 0x46, 0x38), intArrayOf(0xd0, 0xcf, 0x11, 0xe0), intArrayOf(0x23, 0x21),
+        )
+        if (magic.any { m -> b.size >= m.size && m.indices.all { (b[it].toInt() and 0xff) == m[it] } }) return true
+        val utf16 = b.size >= 2 && ((b[0] == 0xFF.toByte() && b[1] == 0xFE.toByte()) || (b[0] == 0xFE.toByte() && b[1] == 0xFF.toByte()))
+        if (!utf16) for (i in 0 until minOf(b.size, 65536)) if (b[i] == 0.toByte()) return true
+        return false
     }
 
     /** BOM → UTF-8（严格校验）→ GB18030（兼容 GBK / GB2312）；中文 txt 小说常见 GBK */

@@ -35,6 +35,45 @@ async function bookId(text) {
 }
 
 /** BOM → UTF-8（严格）→ GB18030（兼容 GBK / GB2312） */
+/* ---------------- 只收纯文本：扩展名白名单 + 文件头 + 内容检查 ----------------
+ * 文件选择框的 accept 只是建议，用户可以切到「所有文件」；GB18030 解码又从不失败，
+ * 所以必须自己判断：可执行文件、压缩包、图片、PDF、Office 文档等一律拒绝。 */
+export const TEXT_EXT_RE = /\.(txt|md|markdown)$/i;
+const MAGIC = [
+  [0x4d, 0x5a],                   // MZ：Windows exe / dll
+  [0x7f, 0x45, 0x4c, 0x46],       // ELF
+  [0xcf, 0xfa, 0xed, 0xfe], [0xce, 0xfa, 0xed, 0xfe], [0xfe, 0xed, 0xfa, 0xcf], [0xfe, 0xed, 0xfa, 0xce], // Mach-O
+  [0xca, 0xfe, 0xba, 0xbe],       // Mach-O 通用二进制 / Java class
+  [0x50, 0x4b, 0x03, 0x04],       // zip / docx / apk / jar
+  [0x52, 0x61, 0x72, 0x21],       // rar
+  [0x37, 0x7a, 0xbc, 0xaf],       // 7z
+  [0x1f, 0x8b],                   // gzip
+  [0x25, 0x50, 0x44, 0x46],       // %PDF
+  [0x89, 0x50, 0x4e, 0x47],       // png
+  [0xff, 0xd8, 0xff],             // jpeg
+  [0x47, 0x49, 0x46, 0x38],       // gif
+  [0xd0, 0xcf, 0x11, 0xe0],       // 旧版 Office / msi
+  [0x23, 0x21],                   // #! 脚本
+];
+/** 字节层面像不像文本：已知二进制文件头、或前 64KB 里有 NUL 字节（UTF-16 有 BOM 的除外）都算二进制 */
+export function isBinaryBytes(b) {
+  if (MAGIC.some((m) => m.every((v, i) => b[i] === v))) return true;
+  const utf16 = (b[0] === 0xff && b[1] === 0xfe) || (b[0] === 0xfe && b[1] === 0xff);
+  if (!utf16) for (let i = 0, n = Math.min(b.length, 65536); i < n; i++) if (b[i] === 0) return true;
+  return false;
+}
+/** 解码后的文字像不像正文：控制字符和无法识别的字符（U+FFFD）超过 1% 视为乱码 */
+export function looksLikeText(text) {
+  const sample = text.length > 200000 ? text.slice(0, 200000) : text;
+  if (!sample) return false;
+  let bad = 0;
+  for (const ch of sample) {
+    const c = ch.codePointAt(0);
+    if (c === 0xfffd || (c < 32 && c !== 9 && c !== 10 && c !== 13) || (c >= 0x7f && c < 0xa0)) bad++;
+  }
+  return bad / sample.length < 0.01;
+}
+
 export function decodeBytes(buf) {
   const b = new Uint8Array(buf);
   if (b[0] === 0xef && b[1] === 0xbb && b[2] === 0xbf) return new TextDecoder('utf-8').decode(b.subarray(3));
@@ -212,12 +251,16 @@ export function createShelf(o) {
   /* ---------- 挂载 ---------- */
 
   async function mountFiles(files, { article = false } = {}) {
-    let added = 0, skipped = 0, big = 0, long = 0;
+    let added = 0, skipped = 0, big = 0, long = 0, notText = 0;
     for (const f of files) {
       if (mine.length >= MAX_BOOKS) { skipped++; continue; }
+      if (!TEXT_EXT_RE.test(f.name)) { notText++; continue; }
       if (f.size > MAX_FILE) { big++; continue; }
-      const text = normalizeText(decodeBytes(await f.arrayBuffer()));
+      const bytes = new Uint8Array(await f.arrayBuffer());
+      if (isBinaryBytes(bytes)) { notText++; continue; }
+      const text = normalizeText(decodeBytes(bytes));
       if (!text) { skipped++; continue; }
+      if (!looksLikeText(text)) { notText++; continue; }
       if (article && (text.length > MAX_ARTICLE_CHARS || new TextEncoder().encode(text).length > MAX_ARTICLE_BYTES)) { long++; continue; }
       const fmt = /\.(md|markdown)$/i.test(f.name) ? 'md' : 'txt';
       const meta = await buildMeta(text, titleFromFile(f.name), fmt, article ? 'article' : 'book');
@@ -236,6 +279,7 @@ export function createShelf(o) {
       long && L(`${long} 篇超过 3 万字，可以挂成书籍`, `${long} over 30k chars — share as a book instead`),
       skipped && L(`${skipped} 本重复或为空`, `${skipped} duplicate or empty`),
       big && L(`${big} 本超过 20MB`, `${big} over 20MB`),
+      notText && L(`${notText} 个不是 txt / md 纯文本，已忽略`, `${notText} not plain txt / md — ignored`),
     ].filter(Boolean);
     if (parts.length) o.toast(parts.join(L('，', ', ')));
   }
@@ -302,6 +346,7 @@ export function createShelf(o) {
     try {
       const text = await inflate(fromB64(t.parts.join('')));
       if ((await bookId(text)) !== t.meta.id) throw new Error('hash');
+      if (!looksLikeText(text)) throw new Error('binary'); // 对方改过的客户端也不能塞二进制进来
       t.resolve(text);
     } catch {
       fail(t, L('正文校验失败，请重试', 'Verification failed, please retry'));

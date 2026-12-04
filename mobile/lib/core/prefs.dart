@@ -57,6 +57,10 @@ class Prefs extends ChangeNotifier {
   List<String> get history => _sp.getStringList('history') ?? const [];
   double get readerScale => _sp.getDouble('readerScale') ?? 1.0;
   bool get autoHide => _sp.getBool('autoHide') ?? true;
+  /// 上次登录成功且未主动退出：下次启动自动加入
+  bool get autoLogin => _sp.getBool('autoLogin') ?? false;
+
+  Future<void> setAutoLogin(bool v) => _sp.setBool('autoLogin', v);
 
   bool isBookmarked(String id) => bookmarks.contains(id);
 

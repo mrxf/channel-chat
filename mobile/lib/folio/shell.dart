@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 import '../chat/chat_controller.dart';
 import '../core/prefs.dart';
 import '../ui/theme.dart';
+import 'auto_login.dart';
 import 'common.dart';
 import 'discover_page.dart';
 import 'inbox_page.dart';
@@ -25,11 +26,12 @@ class FolioShell extends StatefulWidget {
 
 class _FolioShellState extends State<FolioShell> with WidgetsBindingObserver {
   int _tab = 0;
+  late final _auto = AutoLogin(widget.chat, widget.prefs);
   bool _wasEntered = false;
   late final List<Widget> _pages = [
     DiscoverPage(prefs: widget.prefs),
     LibraryPage(prefs: widget.prefs, onExplore: () => _go(0)),
-    InboxPage(chat: widget.chat, prefs: widget.prefs, onLeave: _confirmLeave),
+    InboxPage(chat: widget.chat, prefs: widget.prefs, auto: _auto, onLeave: _confirmLeave),
     MePage(chat: widget.chat, prefs: widget.prefs, onLeave: _confirmLeave, onOpenInbox: () => _go(2)),
   ];
 
@@ -40,12 +42,14 @@ class _FolioShellState extends State<FolioShell> with WidgetsBindingObserver {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     chat.addListener(_onChat);
+    _auto.tryJoin();
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     chat.removeListener(_onChat);
+    _auto.dispose();
     super.dispose();
   }
 
@@ -59,6 +63,7 @@ class _FolioShellState extends State<FolioShell> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) _auto.tryJoin();
     if (state == AppLifecycleState.paused && widget.prefs.autoHide && !chat.call.active) {
       widget.navKey.currentState?.popUntil((r) => r.isFirst);
       if (_tab != 0) setState(() => _tab = 0);
@@ -83,7 +88,10 @@ class _FolioShellState extends State<FolioShell> with WidgetsBindingObserver {
         ],
       ),
     );
-    if (ok == true) chat.leave();
+    if (ok == true) {
+      await widget.prefs.setAutoLogin(false);
+      chat.leave();
+    }
   }
 
   @override

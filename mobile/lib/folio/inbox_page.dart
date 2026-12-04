@@ -13,12 +13,14 @@ import '../ui/settings_page.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
 import 'articles.dart';
+import 'auto_login.dart';
 import 'common.dart';
 
 class InboxPage extends StatefulWidget {
-  const InboxPage({super.key, required this.chat, required this.prefs, required this.onLeave});
+  const InboxPage({super.key, required this.chat, required this.prefs, required this.auto, required this.onLeave});
   final ChatController chat;
   final Prefs prefs;
+  final AutoLogin auto;
   final Future<void> Function(BuildContext) onLeave;
   @override
   State<InboxPage> createState() => _InboxPageState();
@@ -38,7 +40,7 @@ class _InboxPageState extends State<InboxPage> {
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
-      listenable: chat,
+      listenable: Listenable.merge([chat, widget.auto]),
       builder: (context, _) => AnimatedSwitcher(
         duration: const Duration(milliseconds: 300),
         child: chat.entered ? _list(context) : _guest(context),
@@ -64,7 +66,22 @@ class _InboxPageState extends State<InboxPage> {
               Text('和志同道合的读者讨论文章、互发私信。\n登录后，消息与互动通知会出现在这里。',
                   textAlign: TextAlign.center, style: TextStyle(fontSize: 14, height: 1.6, color: p.muted)),
               const SizedBox(height: 26),
-              SizedBox(width: 200, child: FilledButton(onPressed: _login, child: const Text('登录 / 加入'))),
+              if (widget.auto.busy)
+                Row(mainAxisSize: MainAxisSize.min, children: [
+                  SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: p.muted)),
+                  const SizedBox(width: 10),
+                  Text('正在连接读者圈…', style: TextStyle(fontSize: 14, color: p.muted)),
+                ])
+              else ...[
+                if (widget.auto.state == AutoLoginState.failed) ...[
+                  Text('自动登录失败：${widget.auto.error ?? ''}', textAlign: TextAlign.center, style: TextStyle(fontSize: 13, color: p.bad)),
+                  const SizedBox(height: 14),
+                  SizedBox(width: 200, child: FilledButton(onPressed: widget.auto.tryJoin, child: const Text('重新连接'))),
+                  const SizedBox(height: 8),
+                  TextButton(onPressed: _login, style: TextButton.styleFrom(foregroundColor: p.muted), child: const Text('修改登录信息')),
+                ] else
+                  SizedBox(width: 200, child: FilledButton(onPressed: _login, child: const Text('登录 / 加入'))),
+              ],
             ]),
           ),
         ),

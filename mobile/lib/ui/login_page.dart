@@ -239,6 +239,7 @@ class _LoginPageState extends State<LoginPage> {
         await prefs.deleteSecret();
       }
       await prefs.rememberLogin(name, _server.text.trim());
+      await prefs.setAutoLogin(_remember);
       HapticFeedback.mediumImpact();
     } catch (e) {
       if (mounted) setState(() => _error = e.toString().replaceFirst('Exception: ', ''));

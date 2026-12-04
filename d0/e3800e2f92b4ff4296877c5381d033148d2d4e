@@ -1,0 +1,29 @@
+mobile/lib/chat/chat_controller.dart
+  s_5a50fd21bb70c7::t_eb3072d4088d76 1128-1132
+mobile/lib/core/prefs.dart
+  s_5a50fd21bb70c7::t_0f269d5971f7c0 77-87
+mobile/lib/folio/article_page.dart
+  s_5a50fd21bb70c7::t_0bc183aa8fe621 8,163
+mobile/lib/shelf/book_page.dart
+  s_5a50fd21bb70c7::t_93a92d040b3563 1-6,35-44,47-50,53,58-60,66-67,69,90,92,99-106,108-109,111-177,179-677,703
+mobile/lib/shelf/shelf_share.dart
+  s_5a50fd21bb70c7::t_6e0e2588808ad8 8-10,74-100,102,119,142,185-212
+mobile/test/reader_test.dart
+  s_5a50fd21bb70c7::t_705e6bb683a757 1-77
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.4.1",
+  "base_commit_sha": "d0e3800e2f92b4ff4296877c5381d033148d2d4e",
+  "prompts": {},
+  "sessions": {
+    "s_5a50fd21bb70c7": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "77b1795f-9a2a-4f2c-b549-336f93c667b9",
+        "model": "unknown"
+      },
+      "human_author": "mrxf <zhshy123@foxmail.com>"
+    }
+  }
+}

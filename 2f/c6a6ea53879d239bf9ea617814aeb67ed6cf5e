@@ -1,0 +1,37 @@
+mobile/lib/shelf/book_page.dart
+  s_5a50fd21bb70c7::t_613bfc5044c32c 3,7,16,171,176,182-189,192-200,202-207,209,216-220,225,227-229,232-233,235-236,272-273,279,290-293,312,404,484-489,491,546
+mobile/lib/shelf/page_curl.dart
+  s_5a50fd21bb70c7::t_a7ba4e33f30980 1-222
+mobile/test/reader_test.dart
+  s_5a50fd21bb70c7::t_f3e6ec7f482712 77-108
+src-tauri/Cargo.toml
+  s_5a50fd21bb70c7::t_6336c91404c46b 18
+src-tauri/src/lib.rs
+  s_5a50fd21bb70c7::t_14db057570d629 2,55,57,77-78
+src-tauri/src/picker.rs
+  s_5a50fd21bb70c7::t_401ef54dec0b9d 1-65
+src/native.js
+  s_5a50fd21bb70c7::t_2b777e59f390ab 87-98
+src/shelf-ui.js
+  s_5a50fd21bb70c7::t_f622f56c5b1e11 5,62-71,340-341
+src/shelf.js
+  s_5a50fd21bb70c7::t_f6a2a1bd669eb2 257,259-260
+src-tauri/Cargo.lock
+  s_5a50fd21bb70c7::t_6e5cc763ba1311 24,2962-2987,3761-3802
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.4.1",
+  "base_commit_sha": "2fc6a6ea53879d239bf9ea617814aeb67ed6cf5e",
+  "prompts": {},
+  "sessions": {
+    "s_5a50fd21bb70c7": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "77b1795f-9a2a-4f2c-b549-336f93c667b9",
+        "model": "unknown"
+      },
+      "human_author": "mrxf <zhshy123@foxmail.com>"
+    }
+  }
+}

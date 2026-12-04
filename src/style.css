@@ -823,3 +823,62 @@ kbd { font: 10.5px ui-monospace, Menlo, monospace; border: 1px solid var(--line)
 .sh-art span { font-size: 13px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .sh-art small { font-size: 11.5px; color: var(--muted); }
 .sh-art i { flex: none; width: 64px; height: 86px; border-radius: 8px; background: center / cover no-repeat; }
+
+/* ================================================================
+ *  多圈子外壳（桌面端叫「项目」）：左侧项目栏 + 每个项目一个 iframe
+ * ================================================================ */
+.shell { position: fixed; inset: 0; display: flex; background: var(--side); }
+.rail {
+  width: 68px; flex: none; display: flex; flex-direction: column; align-items: center; gap: 8px;
+  padding: 14px 0 14px; border-right: 1px solid var(--line); background: var(--side);
+}
+body.mac .rail { padding-top: 48px; } /* 红绿灯 */
+.rail-list { display: flex; flex-direction: column; align-items: center; gap: 8px; overflow-y: auto; scrollbar-width: none; }
+.rail-sp { flex: 1; align-self: stretch; }
+.rail-btn {
+  position: relative; width: 40px; height: 40px; border-radius: 12px; flex: none;
+  display: grid; place-items: center; font-weight: 600; font-size: 15px; transition: border-radius 0.15s, background 0.15s;
+}
+.rail-c { background: color-mix(in srgb, var(--c) 18%, var(--panel)); color: var(--c); }
+.rail-c:hover { border-radius: 10px; }
+.rail-c.on { background: var(--c); color: #fff; }
+.rail-c.on::before { content: ''; position: absolute; left: -14px; top: 8px; bottom: 8px; width: 4px; border-radius: 0 3px 3px 0; background: var(--text); }
+.rail-c.off .rail-l { opacity: 0.45; }
+.rail-n {
+  position: absolute; right: -6px; top: -5px; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px;
+  background: var(--bad); color: #fff; font-size: 11px; line-height: 18px; text-align: center; border: 2px solid var(--side);
+}
+.rail-call { position: absolute; right: -3px; bottom: -3px; width: 12px; height: 12px; border-radius: 50%; background: var(--good); border: 2px solid var(--side); }
+.rail-add { border: 1px dashed var(--line); color: var(--muted); font-weight: 400; font-size: 20px; }
+.rail-add:hover, .rail-me:hover { background: var(--hover); color: var(--text); }
+.rail-me { border-radius: 50%; width: 32px; height: 32px; background: var(--text); color: var(--bg); font-size: 13px; }
+.shell.boss .rail { display: none; } /* 伪装页时不露出项目栏 */
+.stage { position: relative; flex: 1; min-width: 0; background: var(--bg); }
+.cframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; display: block; background: var(--bg); }
+.stage-empty { height: 100%; display: grid; place-content: center; justify-items: center; gap: 6px; padding: 24px; text-align: center; }
+.stage-empty h2 { margin: 14px 0 0; font-size: 20px; }
+.stage-empty p { max-width: 380px; margin: 4px 0 14px; }
+.stage-acts { display: flex; gap: 10px; }
+.stage-acts .primary { width: auto; padding: 9px 22px; }
+.stage-acts .ghost-btn { padding: 9px 22px; font-size: 14px; }
+.cmodal { position: fixed; inset: 0; z-index: 50; display: grid; place-items: center; background: rgba(0, 0, 0, 0.32); }
+.cmodal-card {
+  width: min(420px, calc(100vw - 40px)); max-height: calc(100vh - 40px); overflow-y: auto;
+  background: var(--panel); border: 1px solid var(--line); border-radius: 14px; box-shadow: var(--shadow); padding: 18px 20px 20px;
+  display: flex; flex-direction: column; gap: 12px;
+}
+.cm-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.cm-head b { font-size: 15px; }
+.cm-x { font-size: 18px; width: 28px; height: 28px; border-radius: 8px; }
+.cm-x:hover { background: var(--hover); }
+.cm-seg button { padding: 4px 14px; font-size: 13px; }
+.cm-form { display: flex; flex-direction: column; gap: 10px; }
+.cm-form label { display: flex; flex-direction: column; gap: 5px; font-size: 12.5px; color: var(--muted); }
+.cm-form input { font: inherit; font-size: 14px; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 9px; padding: 8px 11px; outline: none; }
+.cm-form input:focus { border-color: var(--accent); }
+.cm-note { margin: -2px 0 2px; font-size: 12px; color: var(--muted); }
+.cm-code { display: flex; align-items: center; gap: 8px; padding: 10px 12px; border-radius: 10px; background: var(--code-bg); }
+.cm-code code { flex: 1; background: none; padding: 0; font-size: 15px; letter-spacing: 0.04em; }
+.cm-acc { display: flex; align-items: center; gap: 12px; }
+.cm-acc .avatar { width: 40px; height: 40px; font-size: 16px; }
+.cmodal-card .ghost-btn { padding: 8px 12px; font-size: 13px; }

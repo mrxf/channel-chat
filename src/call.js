@@ -45,6 +45,7 @@ export function parseIceServers(raw) {
  *   onLocalStream: (stream: MediaStream | null) => void,
  *   onError?: (code: string, detail?: string) => void,
  *   onEnded?: (reason: string, peerCid: string | null, durationSec: number) => void,
+ *   busyElsewhere?: () => boolean, // 多圈子：别的圈子正在通话时，本圈来电直接回忙线、也不能发起
  * }} opts
  */
 export function createCallManager(opts) {
@@ -277,6 +278,7 @@ export function createCallManager(opts) {
 
   async function startCall(peerCid, { video = false } = {}) {
     if (st.phase !== 'idle') return false;
+    if (opts.busyElsewhere?.()) { opts.onError?.('busy-elsewhere'); return false; }
     if (typeof RTCPeerConnection === 'undefined') {
       opts.onError?.('unsupported');
       return false;
@@ -532,8 +534,8 @@ export function createCallManager(opts) {
         } catch { /* ignore renegotiate error */ }
         return;
       }
-      // 正在与其他人通话，回复忙线
-      if (st.phase !== 'idle') {
+      // 正在与其他人通话（包括在别的圈子里），回复忙线
+      if (st.phase !== 'idle' || opts.busyElsewhere?.()) {
         if (st.callId !== callId) {
           opts.sendSignal(peerCid, { t: 'call', callId, op: 'hangup', reason: 'busy' });
         }

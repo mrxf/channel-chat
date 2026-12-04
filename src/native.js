@@ -12,7 +12,7 @@ const loadNotify = async () => (notifyMod ??= await import('@tauri-apps/plugin-n
 
 const PREFS_KEY = 'agent.prefs.v1';
 
-export const native = {
+const base = {
   inTauri,
   isWindows,
   isMac: !isWindows && typeof navigator !== 'undefined' && /Mac/i.test(navigator.userAgent),
@@ -200,3 +200,19 @@ export const native = {
     else window.open(url || `https://github.com/${GITHUB_REPO}/releases/latest`, '_blank', 'noopener,noreferrer');
   },
 };
+
+/*
+ * 多圈子：每个圈子是一个同源 iframe（index.html?frame=<id>），各自独立运行聊天逻辑。
+ * iframe 里不直接碰 Tauri IPC，所有原生能力都借顶层窗口的实现，由顶层按圈子做汇总（角标、媒体、偏好、通话占线）。
+ */
+const frameId = typeof location !== 'undefined' ? new URLSearchParams(location.search).get('frame') : null;
+const host = (() => {
+  if (!frameId) return null;
+  try { return window.parent !== window ? window.parent.__circleHost || null : null; } catch { return null; }
+})();
+
+export const baseNative = base;
+export const native = host ? host.nativeFor(frameId) : base;
+/** 在圈子 iframe 里时，和顶层壳通信的接口；顶层窗口为 null */
+export const circleHost = host ? host.bridge(frameId) : null;
+

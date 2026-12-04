@@ -180,14 +180,17 @@ export function createShelf(o) {
   const queue = [];
   let serving = false;
 
-  const ready = (async () => {
+  // 多圈子时同一个 IndexedDB 被多个圈子窗口共用：切到哪个圈子，就在那里重新读一遍
+  const load = async () => {
+    mine.length = 0; saved.length = 0; revoked.length = 0;
     try {
       for (const m of (await getKV('mine')) || []) { const s = sanitize(m); if (s) mine.push(s); }
       for (const x of (await getKV('saved')) || []) { const s = sanitize(x?.meta); if (s) saved.push({ meta: s, owner: String(x.owner || ''), at: x.at || 0, revoked: x.revoked === true }); }
       for (const id of (await getKV('revoked')) || []) if (typeof id === 'string') revoked.push(id);
     } catch { /* IndexedDB 不可用时只在内存里 */ }
     o.onChange();
-  })();
+  };
+  const ready = load();
   const persist = () => Promise.all([setKV('mine', mine), setKV('saved', saved), setKV('revoked', revoked)]).catch(() => {});
 
   const catalog = () => mine.map((m) => ({ ...m }));
@@ -392,7 +395,7 @@ export function createShelf(o) {
   }
 
   return {
-    ready, mine, saved, peerShelves, hasLocal, mountFiles, unmount, edit, removeSaved, fetchBook, getText,
+    ready, reload: load, mine, saved, peerShelves, hasLocal, mountFiles, unmount, edit, removeSaved, fetchBook, getText,
     onMessage, onPeerGone, onLeave,
     onJoined: () => { broadcast(); if (revoked.length) o.send({ t: 'brevoke', books: revoked }); },
     onHello: (conn) => {

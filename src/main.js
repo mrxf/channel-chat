@@ -3,7 +3,12 @@ import { deriveSession, seal, open, randomId, generateKey, sealChunk, chunkHeade
 import { prepareFile, fmtSize, fmtDur, CHUNK, MAX_VIDEO, MAX_IMAGE_RAW, MAX_AUDIO, MAX_INFLIGHT, IMAGE_MIME, VIDEO_MIME, AUDIO_MIME } from './media.js';
 import { createVoiceRecorder, createVoicePlayer, MAX_VOICE_SEC } from './voice.js';
 import { createCallManager, parseIceServers } from './call.js';
-import { native } from './native.js';
+import { native, baseNative, circleHost } from './native.js';
+import { deriveAccountKey } from './identity.js';
+import { createCircleShell } from './circles.js';
+
+// 圈子 iframe 直接进入，不显示登录页（避免派生密钥那一秒闪出登录表单）
+if (circleHost) document.getElementById('join').hidden = true;
 import { createRunner } from './runner.js';
 import { createDecoyAgent } from './decoy-agent.js';
 import { createShelf } from './shelf.js';
@@ -24,15 +29,15 @@ const TICK = 250;
 const ACTION_TTL = 20; // 动作读完 20 秒后焚毁
 
 /* ---------------- 本地偏好（不含任何消息内容） ---------------- */
-const prefs = Object.assign(
-  {
-    name: '', server: '', recentServers: [], theme: null, blurHide: false, notify: true, runner: true,
-    runnerOpen: true, protect: false, customActions: [], persona: 'dev', rememberKey: true,
-    recentNames: {}, dmNames: {}, memberLabel: 'name', lang: DEFAULT_LANG, model: DEFAULT_MODEL,
-    iceServers: '',
-  },
-  await native.loadPrefs(),
-);
+const loadedPrefs = await native.loadPrefs();
+// 圈子 iframe 拿到的是顶层窗口的同一个偏好对象：原地补默认值，所有圈子共用、不会互相覆盖
+const prefs = Object.assign(loadedPrefs, {
+  name: '', server: '', recentServers: [], theme: null, blurHide: false, notify: true, runner: true,
+  runnerOpen: true, protect: false, customActions: [], persona: 'dev', rememberKey: true,
+  recentNames: {}, dmNames: {}, memberLabel: 'name', lang: DEFAULT_LANG, model: DEFAULT_MODEL,
+  iceServers: '',
+  ...loadedPrefs,
+});
 const savePrefs = () => native.savePrefs(prefs);
 setLang(prefs.lang || DEFAULT_LANG);
 const MEDIA_VIEW_OPTS = [5, 10, 30, 60];
@@ -52,6 +57,7 @@ const state = {
   serverMedia: false, serverDirect: false, incoming: new Map(),
   items: [], seen: new Set(), boss: false, retry: 0, compacted: new Set(),
   serverActions: [], lastAction: 0, lastNotify: 0, unread: -1,
+  circleName: '', focus: true, // 多圈子：圈子名（在 hello/hi 里同步）；是否是当前打开的圈子
   receipts: new Map(), // 会话 → 待发送的已读回执
   acked: new Map(),    // 会话 → 最近已读的消息 ID（断线重连后补发回执，避免对方卡未读）
 };
@@ -392,16 +398,23 @@ $('#pw-gen').onclick = async () => {
   hint.className = 'field-hint good';
 };
 
-/* 记住口令：加密后保存在应用配置目录（见 native.js），勾选框取消时立即删除 */
-let savedKey = null;
+/* ---------------- 账号登录（顶层窗口）/ 自动进入圈子（圈子 iframe） ----------------
+ * 顶层：服务器 + 用户名 + 密码 → 本机派生账号密钥 → 进入多圈子外壳（circles.js），不需要房间口令。
+ * 「保持登录」时只保存派生后的密钥和圈子列表（本机硬件密钥加密），从不保存密码。
+ */
+$('#pw-gen').hidden = true;
+const shell = circleHost ? null : createCircleShell({
+  base: baseNative, prefs, savePrefs, esc, toast,
+  copyText: (s) => copyText(s),
+  onShow: () => { $('#join').hidden = true; $('#main').hidden = true; },
+});
+let legacyKey = null; // 旧版「记住口令」保存的会话口令：登录后迁移成一个项目
+
 async function fillSavedKey() {
-  if (!native.canRemember || !prefs.rememberKey) return;
-  savedKey = await native.getSecret();
-  if (!savedKey || $('#pass').value) return;
-  $('#pass').value = savedKey;
-  $('#pass').type = 'password';
-  // 三项都填好了，直接回车即可进入
-  if ($('#server').value.trim() && $('#name').value.trim()) $('#join-btn').focus();
+  if (!shell || !native.canRemember || !prefs.rememberKey) return;
+  const { account, legacy } = await shell.loadVault();
+  legacyKey = legacy;
+  if (account?.wsUrl && account.username) shell.start(account, { legacyKey });
 }
 
 function renderRememberTexts() {
@@ -410,16 +423,16 @@ function renderRememberTexts() {
   $('#remember-sub').textContent = native.isMac ? t('join.rememberSubMac') : t('join.rememberSubPc');
 }
 
-if (native.canRemember) {
+if (native.canRemember && shell) {
   $('#remember-row').hidden = false;
   renderRememberTexts();
   $('#remember-key').checked = prefs.rememberKey;
   $('#remember-key').onchange = (e) => {
     prefs.rememberKey = e.target.checked;
     savePrefs();
-    const hint = $('#pass-hint');
-    if (!prefs.rememberKey && savedKey) {
-      native.deleteSecret(); savedKey = null;
+    if (!prefs.rememberKey) {
+      native.deleteSecret(); legacyKey = null;
+      const hint = $('#pass-hint');
       hint.textContent = t('join.rememberDeleted'); hint.className = 'field-hint';
     }
   };
@@ -433,50 +446,94 @@ function showJoinError(msg) {
 
 $('#join-form').onsubmit = async (e) => {
   e.preventDefault();
+  if (!shell) return;
   showJoinError('');
-  const name = $('#name').value.trim().slice(0, 24);
-  const pass = $('#pass').value;
+  const username = $('#name').value.trim().slice(0, 24);
+  const password = $('#pass').value;
   let wsUrl;
   try { wsUrl = toWsUrl($('#server').value); } catch (err) { return showJoinError(err.message); }
-  if (!name) return showJoinError(t('join.errNoName'));
-  if (pass.length < 4) return showJoinError(t('join.errShortKey'));
+  if (!username) return showJoinError(t('join.errNoName'));
+  if (password.length < 6) return showJoinError(t('join.errShortKey'));
 
   const btn = $('#join-btn');
   btn.disabled = true; btn.textContent = t('join.deriving');
   if (prefs.notify) native.ensureNotifyPermission();
-  let connected = false;
+  let key;
   try {
-    state.name = name;
-    state.cid = randomId(); // 本次会话的成员 ID，只在内存里
-    state.wsUrl = wsUrl;
-    state.session = await deriveSession(pass);
-    btn.textContent = t('join.connecting');
-    await connect(true);
-    connected = true;
+    key = await deriveAccountKey(username, password);
   } catch (err) {
-    state.session = null;
-    const ws = state.ws;
-    state.ws = null;
-    try { ws?.close(); } catch { /* ignore */ }
     showJoinError(err.message || t('join.errConnect'));
+    return;
   } finally {
     btn.disabled = false; btn.textContent = t('join.submit');
   }
-  if (!connected) return;
-
-  // 记住名称和服务器；口令只有勾选时才保存（已连接成功后独立执行，绝不误关有效 WebSocket）
-  if (native.canRemember) {
-    if (prefs.rememberKey && pass !== savedKey) { if (await native.setSecret(pass)) savedKey = pass; }
-    else if (!prefs.rememberKey && savedKey) { native.deleteSecret(); savedKey = null; }
-  }
-  prefs.name = name;
   prefs.server = $('#server').value.trim();
   prefs.recentServers = [prefs.server, ...prefs.recentServers.filter((s) => s !== prefs.server)].slice(0, 8);
   savePrefs();
   lan.syncServerOptions();
   $('#pass').value = ''; $('#pass').type = 'password'; $('#pass-hint').innerHTML = '&nbsp;';
-  enterMain();
+  shell.start({ server: prefs.server, wsUrl, username, key }, { legacyKey });
+  legacyKey = null;
 };
+
+/** 圈子 iframe：用顶层给的参数直接进入，断线自动重连；成员 ID 由账号密钥 + 房间 ID 派生 */
+async function joinFramed() {
+  const p = circleHost.params();
+  if (!p) return;
+  state.name = p.nick;
+  state.circleName = p.name || '';
+  state.wsUrl = p.wsUrl;
+  state.session = await deriveSession(p.code);
+  state.cid = circleHost.cidFor(state.session.roomId);
+  state.focus = !!p.focus;
+  enterMain();
+  connect(true).catch(() => scheduleReconnect(connGen));
+}
+
+/** 顶层发来的命令 */
+window.__circleCmd = (m) => {
+  switch (m?.type) {
+    case 'focus':
+      setFocus(!!m.on);
+      break;
+    case 'nick':
+      state.name = cleanName(m.nick);
+      $('#me-name').textContent = state.name;
+      $('#avatar').textContent = [...state.name][0].toUpperCase();
+      send({ t: 'hi', caps: CAPS, v: APP_VERSION, ...cnField() });
+      break;
+    case 'cname':
+      state.circleName = String(m.name || '').slice(0, 24);
+      if (state.circleName) send({ t: 'hi', caps: CAPS, v: APP_VERSION, ...cnField() });
+      break;
+    case 'boss':
+      if (state.entered) setBoss(!!m.on);
+      break;
+    case 'leave':
+      leave();
+      break;
+  }
+};
+window.__circleInfo = () => ({ cid: state.cid, online: state.online });
+const cnField = () => (state.circleName ? { cn: state.circleName } : {});
+
+/** 书摊只在当前打开的圈子里生效（同一套书挂在多个圈子里会让人把你的几个身份对上） */
+const shelfOn = () => !circleHost || state.focus;
+function setFocus(on) {
+  if (!circleHost || state.focus === on) return;
+  state.focus = on;
+  if (!state.entered) return;
+  if (on) {
+    shelf.reload().then(() => {
+      shelf.onJoined();
+      send({ t: 'hello', caps: CAPS, v: APP_VERSION, ...cnField() }); // 让在线的人把他们的书摊重发给我
+    });
+  } else {
+    send({ t: 'shelf', books: [] });
+    shelf.onLeave();
+    shelfView.reset();
+  }
+}
 
 /* ================================================================
  *  主界面
@@ -493,7 +550,7 @@ const decoyAgent = createDecoyAgent($('#decoy'), {
 const shelf = createShelf({
   send: (obj, to) => send(obj, to),
   members: () => state.members,
-  entered: () => state.entered,
+  entered: () => state.entered && shelfOn(),
   toast: (s) => toast(s),
   beforePick: () => { pickingFile = true; },
   onChange: () => shelfView?.refresh(),
@@ -680,8 +737,8 @@ function connect(first = false) {
           state.myId = m.id; state.retry = 0;
           markAllOffline(); // 自己重连：等其他人回 hi 再恢复在线；私聊记录保留
           updateCount(m.count);
-          send({ t: 'hello', caps: CAPS, v: APP_VERSION });
-          shelf.onJoined();
+          send({ t: 'hello', caps: CAPS, v: APP_VERSION, ...cnField() });
+          if (shelfOn()) shelf.onJoined();
           // 重连后几秒内没回来的人视为已离线：不再等他们的旧消息回执，之后再进来也正常提示 connected
           setTimeout(() => {
             if (gen !== connGen) return;
@@ -853,16 +910,21 @@ function onInner(from, m) {
   const { p, isNew, back } = bindMember(from, m);
   const conv = m.dm ? dmConv(p.cid) : GROUP;
   if (SHELF_TYPES.has(m.t)) {
-    if (m.dm === undefined) shelf.onMessage(p, from, m);
+    if (m.dm === undefined && shelfOn()) shelf.onMessage(p, from, m);
     return;
   }
   switch (m.t) {
     case 'hello': // 新人进来：回 hi 并同步设置
     case 'hi':
       checkPeerVersion(p, m);
+      // 圈子名：只在自己还不知道时采用（不经服务器明文，后加入的人从在线成员那里学到）
+      if (circleHost && !state.circleName && typeof m.cn === 'string' && m.cn.trim()) {
+        state.circleName = m.cn.trim().slice(0, 24);
+        circleHost.learnName(state.circleName);
+      }
       if (m.t === 'hello') {
-        send({ t: 'hi', cfg: state.cfg, caps: CAPS, v: APP_VERSION }, from);
-        shelf.onHello(from);
+        send({ t: 'hi', cfg: state.cfg, caps: CAPS, v: APP_VERSION, ...cnField() }, from);
+        if (shelfOn()) shelf.onHello(from);
         if (!isNew) resendAcked(p, from); // 对方断线重连：补发最近已读回执
       } else {
         if (!state.cfgTouched && m.cfg) { setCfg(m.cfg, false); state.cfgTouched = true; }
@@ -1024,6 +1086,7 @@ function renderStatusText() {
 function setStatusKey(key, kind) {
   lastStatusKey = key;
   lastStatusKind = kind;
+  circleHost?.status(kind);
   renderStatusText();
 }
 function updateCount(n) {
@@ -1419,10 +1482,11 @@ function setTheme(t) {
   document.documentElement.dataset.theme = t;
   document.querySelectorAll('#theme-seg button').forEach((b) => b.classList.toggle('on', b.dataset.theme === t));
 }
-document.querySelectorAll('#theme-seg button').forEach((b) => (b.onclick = () => { setTheme(b.dataset.theme); prefs.theme = b.dataset.theme; savePrefs(); }));
+document.querySelectorAll('#theme-seg button').forEach((b) => (b.onclick = () => { setTheme(b.dataset.theme); prefs.theme = b.dataset.theme; savePrefs(); circleHost?.theme(b.dataset.theme); }));
 setTheme(prefs.theme || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'warm'));
 if (native.inTauri) document.body.classList.add('tauri');
-if (native.isMac) document.body.classList.add('mac'); // 只有 macOS 窗口有红绿灯，需要留位置
+if (native.isMac && !circleHost) document.body.classList.add('mac'); // 只有 macOS 窗口有红绿灯，需要留位置（圈子 iframe 里红绿灯在外壳的 rail 上）
+if (circleHost) document.body.classList.add('framed');
 
 /* ---------------- 弹层 ---------------- */
 function syncRelayPoll() {
@@ -1480,7 +1544,9 @@ $('#share-btn').onclick = async () => {
 // 清空当前会话（双方一起）
 const clearConv = () => { burnConv(state.active); sendTo(state.active, { t: 'burn' }); };
 $('#clear-btn').onclick = () => { clearConv(); closePops(); };
-$('#leave-btn').onclick = leave;
+// 圈子 iframe 里「退出」交给顶层：打开项目详情，确认后再退出
+const requestLeave = () => (circleHost ? circleHost.requestLeave() : leave());
+$('#leave-btn').onclick = requestLeave;
 
 function leave() {
   abortVoiceActivity();
@@ -1554,7 +1620,7 @@ function command(text) {
     case '/update': checkForUpdate({ manual: true }); return true;
     case '/keep': setCfg({ ...state.cfg, keep: arg }, true); return true;
     case '/ttl': setCfg({ ...state.cfg, ttl: arg }, true); return true;
-    case '/leave': leave(); return true;
+    case '/leave': requestLeave(); return true;
     case '/hide': setBoss(true); return true;
   }
   return false;
@@ -1565,6 +1631,7 @@ function command(text) {
  * ================================================================ */
 function setBoss(on) {
   state.boss = on;
+  circleHost?.boss(on);
   if (on) abortVoiceActivity();
   callMgr.setBossHidden(on);
   syncCallUI();
@@ -1621,7 +1688,8 @@ $('#expand').onclick = () => document.body.classList.remove('side-collapsed');
 // 打开系统文件选择框时窗口会失焦，这段时间不算「切走」
 let pickingFile = false;
 const autoHide = () => prefs.blurHide && state.entered && !pickingFile;
-window.addEventListener('blur', () => { if (autoHide()) setBoss(true); });
+// 圈子 iframe 里焦点挪到外壳的项目栏不算切走；整个窗口失焦由外壳统一处理
+window.addEventListener('blur', () => { if (autoHide()) setTimeout(() => { if (!circleHost?.appFocused()) setBoss(true); }, 0); });
 window.addEventListener('focus', () => {
   if (pickingFile) setTimeout(() => { pickingFile = false; }, 300);
   if (state.entered) recoverConnection(false);
@@ -1689,6 +1757,7 @@ const callMgr = createCallManager({
     return send({ ...payload, dm: p.cid }, p.conn);
   },
   getIceServers: () => parseIceServers(prefs.iceServers),
+  busyElsewhere: () => !!circleHost?.busyElsewhere(),
   ensureMediaPermission: (video) => native.requestMediaPermission(video),
   onStateChange: (cs) => {
     if (cs.phase === 'ringing') {
@@ -1700,6 +1769,7 @@ const callMgr = createCallManager({
     } else if (cs.phase === 'idle') {
       callStageMinimized = false;
     }
+    circleHost?.callPhase(cs.phase);
     syncCallUI();
     updateCallButtons();
   },
@@ -1734,6 +1804,7 @@ const callMgr = createCallManager({
       no_device_mic: 'call.errNoDevice',
       no_device_av: 'call.errNoDevice',
       offline: 'call.endOffline',
+      'busy-elsewhere': 'call.errBusyElsewhere',
     };
     if (map[code]) {
       toast(t(map[code]));
@@ -2569,6 +2640,7 @@ function applyLanguage(lang, persist = false) {
     savePrefs();
   }
   applyDomI18n();
+  shell?.applyTexts();
   syncLangButtons();
   renderRememberTexts();
   renderKeysAndWipeUI();
@@ -2792,11 +2864,16 @@ $('#upd-modal').addEventListener('mousedown', (e) => {
 applyLanguage(prefs.lang || DEFAULT_LANG, false);
 
 // 启动后静默检测一次新版本，之后每 4 小时定期检测（断网/内网环境静默忽略，不弹报错）
-setTimeout(() => checkForUpdate(), 2500);
-setInterval(() => checkForUpdate(), 4 * 3600 * 1000);
+// 检查更新只在顶层窗口做，圈子 iframe 不重复检查
+if (!circleHost) {
+  setTimeout(() => checkForUpdate(), 2500);
+  setInterval(() => checkForUpdate(), 4 * 3600 * 1000);
+}
+
+if (circleHost) joinFramed().catch(() => {});
 
 /* ---------------- 开发自测：VITE_AUTOJOIN="server|name|key" npm run app ---------------- */
-if (import.meta.env.DEV && import.meta.env.VITE_AUTOJOIN) {
+if (import.meta.env.DEV && import.meta.env.VITE_AUTOJOIN && !circleHost) {
   const [server, name, key] = import.meta.env.VITE_AUTOJOIN.split('|');
   $('#server').value = server;
   $('#name').value = name;

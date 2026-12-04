@@ -5,6 +5,7 @@ import { createVoiceRecorder, createVoicePlayer, MAX_VOICE_SEC } from './voice.j
 import { createCallManager, parseIceServers } from './call.js';
 import { native } from './native.js';
 import { createRunner } from './runner.js';
+import { createDecoyAgent } from './decoy-agent.js';
 import { PERSONAS, getPersona, personaLabel } from './personas.js';
 import { SERVER_LIST_URL, DEFAULT_PORT, MAX_ACTION_LEN } from './config.js';
 import { DEFAULT_LANG, t, setLang, getLang, applyDomI18n } from './i18n.js';
@@ -479,6 +480,13 @@ $('#join-form').onsubmit = async (e) => {
  *  主界面
  * ================================================================ */
 const persona = () => getPersona(prefs.persona);
+const decoyAgent = createDecoyAgent($('#decoy'), {
+  persona: () => persona(),
+  personaKey: () => prefs.persona,
+  mark,
+  esc,
+  onUpdate: () => { if (state.boss) scrollDown(); },
+});
 const runner = createRunner($('#runner'), {
   profile: persona().runner,
   open: prefs.runnerOpen,
@@ -1494,7 +1502,7 @@ $('#composer').onsubmit = (e) => {
   e.preventDefault();
   const text = input.value.trim();
   if (!text) return;
-  if (state.boss) { toast(t('toast.bossBusy')); return; }
+  if (state.boss) { decoyAgent.send(text); input.value = ''; autosize(); return; } // 伪装页：只进假对话，绝不发出
   if (text.startsWith('/') && command(text)) { input.value = ''; autosize(); return; }
   const conv = state.active;
   const peer = convPeer(conv);
@@ -1577,11 +1585,17 @@ $('#recents').ondblclick = (e) => { if (!e.target.closest('input')) renameRecent
 $('#new-task').onclick = () => setBoss(true);
 $('#collapse').onclick = () => document.body.classList.add('side-collapsed');
 $('#expand').onclick = () => document.body.classList.remove('side-collapsed');
-window.addEventListener('blur', () => { if (prefs.blurHide && state.entered) setBoss(true); });
-window.addEventListener('focus', () => { if (state.entered) recoverConnection(false); });
+// 打开系统文件选择框时窗口会失焦，这段时间不算「切走」
+let pickingFile = false;
+const autoHide = () => prefs.blurHide && state.entered && !pickingFile;
+window.addEventListener('blur', () => { if (autoHide()) setBoss(true); });
+window.addEventListener('focus', () => {
+  if (pickingFile) setTimeout(() => { pickingFile = false; }, 300);
+  if (state.entered) recoverConnection(false);
+});
 window.addEventListener('online', () => { if (state.entered) recoverConnection(true); });
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden && prefs.blurHide && state.entered) setBoss(true);
+  if (document.hidden && autoHide()) setBoss(true);
   else if (!document.hidden && state.entered) recoverConnection(false);
 });
 window.addEventListener('pagehide', () => { abortVoiceActivity(); callMgr.destroy(); burnAll(); native.mediaClear(); state.session = null; });
@@ -2298,8 +2312,9 @@ $('#threads').addEventListener('click', (e) => {
 });
 
 // 选择文件 / 粘贴 / 拖拽
-$('#attach-btn').onclick = () => $('#file-input').click();
-$('#file-input').onchange = (e) => { sendFiles(e.target.files); e.target.value = ''; };
+$('#attach-btn').onclick = () => { pickingFile = true; $('#file-input').click(); };
+$('#file-input').onchange = (e) => { pickingFile = false; sendFiles(e.target.files); e.target.value = ''; };
+$('#file-input').addEventListener('cancel', () => { pickingFile = false; });
 input.addEventListener('paste', (e) => {
   const files = [...(e.clipboardData?.files || [])].filter((f) => /^(image|video)\//.test(f.type));
   if (files.length) { e.preventDefault(); sendFiles(files); }
@@ -2468,6 +2483,7 @@ function renderPersona() {
   const saved = prefs.recentNames[prefs.persona]?.others;
   const others = saved?.length === 5 ? saved : pool.filter((t) => t !== title).sort(() => Math.random() - 0.5).slice(0, 5);
   recentDefaults = [title, p.decoyTask, ...others];
+  decoyAgent.reset();
   $('#decoy').innerHTML = p.decoy({ mark, esc });
   renderRecents();
   // 已显示的对方消息：工具行跟着换

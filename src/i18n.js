@@ -248,7 +248,7 @@ const DICT = {
     // 提示与通知
     'notify.action': '你有一条新的互动提醒',
     'notify.msg': '任务有新的进展，点击查看',
-    'toast.bossBusy': 'ChatBuddy 正在处理任务，请先按 Esc 退出伪装页再发送',
+    'toast.bossBusy': 'ChatBuddy 正在执行当前任务，请稍后再试',
     'toast.notConnected': '连接已中断，正在自动重连…',
     'toast.peerOffline': '{who} 已离线',
     'toast.peerOfflineMsg': '{who} 当前离线，上线后才能收到消息',
@@ -581,7 +581,7 @@ const DICT = {
     // Notifications & Toasts
     'notify.action': 'You have a new nudge',
     'notify.msg': 'New activity in your workspace',
-    'toast.bossBusy': 'ChatBuddy is busy — press Esc to exit decoy view first',
+    'toast.bossBusy': 'ChatBuddy is still working on the current task — try again shortly',
     'toast.notConnected': 'Connection interrupted — reconnecting…',
     'toast.peerOffline': '{who} is offline',
     'toast.peerOfflineMsg': '{who} is offline and will not receive this yet',

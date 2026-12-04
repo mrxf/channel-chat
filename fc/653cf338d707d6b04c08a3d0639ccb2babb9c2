@@ -1,0 +1,47 @@
+mobile/lib/chat/chat_controller.dart
+  s_5a50fd21bb70c7::t_33067f88b32e9c 783-784,1125-1153
+mobile/lib/chat/models.dart
+  s_5a50fd21bb70c7::t_0ad7e4feaa4040 76-77
+mobile/lib/core/prefs.dart
+  s_5a50fd21bb70c7::t_fcf44cedbcea55 74,77-115
+mobile/lib/folio/library_page.dart
+  s_5a50fd21bb70c7::t_ac7ed3f2d2781c 1,6,8,34-35,37,46-47,57,59,61,69,71,86-100,129-130,135-195
+mobile/lib/shelf/book_page.dart
+  s_5a50fd21bb70c7::t_5b099d2459774d 13,39-40,48,53-72,75,99-101,113-114,177-195
+mobile/lib/shelf/shelf_hub.dart
+  s_5a50fd21bb70c7::t_351f5dd498586d 61-63,65,449
+mobile/lib/shelf/shelf_share.dart
+  s_5a50fd21bb70c7::t_0882d08b492bbc 1-161
+mobile/lib/shelf/shelf_views.dart
+  s_5a50fd21bb70c7::t_6e70cf52fc58ee 5,13,418,439,446,471,488-520
+mobile/lib/ui/messages.dart
+  s_5a50fd21bb70c7::t_3e9557193c7b3b 10,75,83-110
+mobile/test/circle_test.dart
+  s_5a50fd21bb70c7::t_1021e8358e0a85 84-96
+src/i18n.js
+  s_5a50fd21bb70c7::t_666ffeec61fcd0 341-346,720-725
+src/main.js
+  s_5a50fd21bb70c7::t_bd01ac75e671c6 14,603-609,611-633,1019,1190,1195,1309,2479-2485
+src/shelf-ui.js
+  s_5a50fd21bb70c7::t_4ec9fe4c64abcc 1-2,5,37-39,47,76,98,110,137,169-173,183,188-220,223-255,273,285-286,293-300,332,349,354-359,361-368,371-372,385,397
+src/shelf.js
+  s_5a50fd21bb70c7::t_e90deeab8e1350 118
+src/style.css
+  s_5a50fd21bb70c7::t_70cac4a1033329 887-905
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.4.1",
+  "base_commit_sha": "fc653cf338d707d6b04c08a3d0639ccb2babb9c2",
+  "prompts": {},
+  "sessions": {
+    "s_5a50fd21bb70c7": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "77b1795f-9a2a-4f2c-b549-336f93c667b9",
+        "model": "unknown"
+      },
+      "human_author": "mrxf <zhshy123@foxmail.com>"
+    }
+  }
+}

@@ -74,6 +74,17 @@ class Prefs extends ChangeNotifier {
   /// 书摊阅读进度：章节序号 + 章内滚动比例（不含正文）
   int bookChapter(String id) => _sp.getInt('bookPos.$id') ?? 0;
   Future<void> setBookChapter(String id, int ch) => _sp.setInt('bookPos.$id', ch);
+  /// 章内阅读位置（0~1 的比例，翻页 / 滚动模式通用）
+  double bookFrac(String id) => _sp.getDouble('bookFrac.$id') ?? 0;
+  Future<void> setBookFrac(String id, double f) => _sp.setDouble('bookFrac.$id', f.clamp(0.0, 1.0));
+
+  /// 书摊阅读的翻页方式：scroll 连续滚动 / slide 左右翻页 / flip 仿真翻书
+  String get readerMode => _sp.getString('readerMode') ?? 'scroll';
+  Future<void> setReaderMode(String m) async {
+    await _sp.setString('readerMode', m);
+    notifyListeners();
+  }
+
   double bookOffset(String id) => _sp.getDouble('bookOff.$id') ?? 0;
   Future<void> setBookOffset(String id, double f) => _sp.setDouble('bookOff.$id', f.clamp(0.0, 1.0));
 

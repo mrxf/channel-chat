@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import '../core/prefs.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
+import '../shelf/shelf_share.dart';
 import 'articles.dart';
 import 'common.dart';
 
@@ -159,6 +160,7 @@ class _ArticlePageState extends State<ArticlePage> {
                     );
                   },
                 ),
+                _CircleBtn(icon: Icons.ios_share_rounded, collapsed: _collapsed, onTap: () => shareFolioArticle(context, a)),
                 const SizedBox(width: 8),
               ],
               flexibleSpace: FlexibleSpaceBar(

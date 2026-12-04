@@ -1125,6 +1125,11 @@ class ChatController extends ChangeNotifier with WidgetsBindingObserver {
   /// 推荐卡片只保留已知字段；书的元数据由界面层再按 BookMeta.sanitize 校验
   static Map<String, dynamic>? _cleanCard(Object? c) {
     if (c is! Map) return null;
+    // 拾页自带的文章：只带文章 ID，对方本机就有正文
+    if (c['k'] == 'folio') {
+      final id = c['id'];
+      return id is String && RegExp(r'^[\w-]{1,40}$').hasMatch(id) ? {'k': 'folio', 'id': id} : null;
+    }
     final k = c['k'], meta = c['meta'], owner = c['owner'];
     if ((k != 'book' && k != 'article') || meta is! Map || owner is! String || !RegExp(r'^[a-f0-9]{16}$').hasMatch(owner)) return null;
     return {'k': k, 'meta': Map<String, dynamic>.from(meta), 'owner': owner};

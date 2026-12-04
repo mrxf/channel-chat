@@ -5,6 +5,9 @@ import 'package:flutter/services.dart';
 import '../chat/chat_controller.dart';
 import '../chat/models.dart';
 import '../core/prefs.dart';
+import '../folio/article_page.dart';
+import '../folio/articles.dart';
+import '../folio/common.dart';
 import '../ui/theme.dart';
 import 'book.dart';
 import 'book_cover.dart';
@@ -68,8 +71,35 @@ Future<void> shareBook(BuildContext context, ShelfHub hub, BookMeta meta, {Strin
     _snack(context, '书主不在线，暂时不能推荐这本');
     return;
   }
+  final conv = await _pickConv(context, chat, '把《${meta.title}》推荐给');
+  if (conv == null || !context.mounted) return;
+  final card = {'k': meta.isArticle ? 'article' : 'book', 'meta': meta.toJson(), 'owner': owner};
+  final text = '${meta.isArticle ? '推荐文章' : '推荐一本书'}《${meta.title}》';
+  if (chat.sendCard(conv, card, text)) {
+    HapticFeedback.selectionClick();
+    _snack(context, '已发送');
+  }
+}
+
+/// 分享拾页自带的文章：对方本机就有正文，卡片里只带文章 ID
+Future<void> shareFolioArticle(BuildContext context, Article a) async {
+  final chat = ShelfHub.current?.chat;
+  if (chat == null || !chat.entered) {
+    _snack(context, '先进入一个圈子');
+    return;
+  }
+  final conv = await _pickConv(context, chat, '把《${a.title}》推荐给');
+  if (conv == null || !context.mounted) return;
+  if (chat.sendCard(conv, {'k': 'folio', 'id': a.id}, '推荐文章《${a.title}》')) {
+    HapticFeedback.selectionClick();
+    _snack(context, '已发送');
+  }
+}
+
+/// 选择发给谁：群聊或圈子里在线的某个人
+Future<String?> _pickConv(BuildContext context, ChatController chat, String title) {
   final people = chat.onlineMembers.where((p) => p.hasCap('dm')).toList();
-  final conv = await showModalBottomSheet<String>(
+  return showModalBottomSheet<String>(
     context: context,
     showDragHandle: true,
     builder: (ctx) {
@@ -86,7 +116,7 @@ Future<void> shareBook(BuildContext context, ShelfHub hub, BookMeta meta, {Strin
           child: ListView(shrinkWrap: true, children: [
             Padding(
               padding: const EdgeInsets.fromLTRB(24, 0, 24, 8),
-              child: Text('把《${meta.title}》推荐给', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: p.text)),
+              child: Text(title, style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: p.text)),
             ),
             row(group, '群聊', '圈子里所有人都能看到', CircleAvatar(backgroundColor: p.bubble, child: Icon(Icons.groups_rounded, color: p.text, size: 20))),
             for (final m in people)
@@ -97,13 +127,6 @@ Future<void> shareBook(BuildContext context, ShelfHub hub, BookMeta meta, {Strin
       );
     },
   );
-  if (conv == null || !context.mounted) return;
-  final card = {'k': meta.isArticle ? 'article' : 'book', 'meta': meta.toJson(), 'owner': owner};
-  final text = '${meta.isArticle ? '推荐文章' : '推荐一本书'}《${meta.title}》';
-  if (chat.sendCard(conv, card, text)) {
-    HapticFeedback.selectionClick();
-    _snack(context, '已发送');
-  }
 }
 
 /// 聊天里的推荐卡片
@@ -116,6 +139,7 @@ class BookCardView extends StatelessWidget {
   Widget build(BuildContext context) {
     final p = context.pal;
     final card = it.card!;
+    if (card['k'] == 'folio') return _folioCard(context, p, card['id'] as String);
     final meta = BookMeta.sanitize(card['meta']);
     if (meta == null) return Text(it.text ?? '', style: TextStyle(fontSize: 15, color: p.text));
     final ownerCid = card['owner'] as String;
@@ -150,6 +174,34 @@ class BookCardView extends StatelessWidget {
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(fontSize: 11.5, color: p.muted),
               ),
+              const SizedBox(height: 6),
+              Text('点击阅读 ›', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: p.text)),
+            ]),
+          ),
+        ]),
+      ),
+    );
+  }
+
+  Widget _folioCard(BuildContext context, Palette p, String id) {
+    final a = articleById(id);
+    if (a == null) return Text(it.text ?? '', style: TextStyle(fontSize: 15, color: p.text));
+    return GestureDetector(
+      onTap: () => openArticle(context, a, chat.prefs),
+      child: Container(
+        width: 250,
+        padding: const EdgeInsets.all(10),
+        decoration: BoxDecoration(color: p.panel, border: Border.all(color: p.line), borderRadius: BorderRadius.circular(16)),
+        child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          SizedBox(width: 64, height: 64, child: Cover(article: a, radius: 8)),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              const Text('推荐文章', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: brand, letterSpacing: 0.3)),
+              const SizedBox(height: 3),
+              Text(a.title, maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(fontFamily: serifFamily, fontSize: 15, height: 1.3, fontWeight: FontWeight.w700, color: p.text)),
+              const SizedBox(height: 4),
+              Text('${a.author} · ${a.minutes} 分钟', maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 11.5, color: p.muted)),
               const SizedBox(height: 6),
               Text('点击阅读 ›', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: p.text)),
             ]),

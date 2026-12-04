@@ -1,4 +1,9 @@
-// 书摊阅读页：从挂载人那里拉取正文（带进度），之后分章阅读、目录跳转、记住读到第几章
+// 书摊阅读页：从挂载人那里拉取正文（带进度）后沉浸式阅读
+//   - 默认只显示正文；点屏幕中间呼出顶栏（返回、书名）和底部面板（章节进度、目录、字号、翻页方式、收藏、推荐）
+//   - 三种翻页方式：连续滚动（一章读完直接滚进下一章）/ 左右翻页 / 仿真翻书（3D 翻页）
+//   - 阅读位置按「章节 + 章内比例」保存，换翻页方式、改字号都能回到原处
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -6,7 +11,6 @@ import '../chat/models.dart';
 import '../core/prefs.dart';
 import '../folio/common.dart';
 import '../ui/theme.dart';
-import '../ui/widgets.dart';
 import 'book.dart';
 import 'book_cover.dart';
 import 'shelf_hub.dart';
@@ -28,53 +32,41 @@ class BookPage extends StatefulWidget {
   State<BookPage> createState() => _BookPageState();
 }
 
-class _BookPageState extends State<BookPage> {
+/// 分页后的一页：若干段文字（段落可能被切到下一页继续）
+class _Seg {
+  const _Seg(this.text, this.kind, this.level, {this.gap = 0});
+  final String text;
+  final BlockKind kind; // heading 用标题样式，其余用正文样式
+  final int level;
+  final double gap; // 段后间距
+}
+
+class _BookPageState extends State<BookPage> with TickerProviderStateMixin {
   List<Chapter>? _chapters;
   String? _error;
-  int _ch = 0;
-  final _scroll = ScrollController();
-  final _progress = ValueNotifier<double>(0);
+  int _ch = 0; // 当前章
+  double _frac = 0; // 章内位置 0~1
+  bool _ui = false; // 顶栏 / 底部面板是否显示
+  String? _panel; // 底部面板展开的子项：font / mode
 
   BookMeta get meta => widget.meta;
-  double _restoreTo = 0; // 进入时要恢复到的章内位置（像素）
-  DateTime _lastSave = DateTime(0);
+  String get _mode => widget.prefs.readerMode;
 
   @override
   void initState() {
     super.initState();
-    _scroll.addListener(() {
-      final pos = _scroll.position;
-      _progress.value = pos.maxScrollExtent <= 0 ? 1 : (pos.pixels / pos.maxScrollExtent).clamp(0.0, 1.0);
-      if (_restoreTo <= 0 && DateTime.now().difference(_lastSave).inMilliseconds > 800) _saveOffset();
-    });
+    _scroll.addListener(_onScroll);
+    _turn = AnimationController(vsync: this, duration: const Duration(milliseconds: 320));
+    SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
     _load();
-  }
-
-  void _saveOffset() {
-    if (!_scroll.hasClients || _chapters == null) return;
-    _lastSave = DateTime.now();
-    widget.prefs.setBookOffset(meta.id, _scroll.offset);
-  }
-
-  /// 列表是懒加载的，最大滚动距离会随渲染逐步变大：分几帧逐步跳到上次的位置
-  void _restore([int tries = 0]) {
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || !_scroll.hasClients || _restoreTo <= 0) return;
-      final max = _scroll.position.maxScrollExtent;
-      _scroll.jumpTo(_restoreTo.clamp(0.0, max));
-      if (max >= _restoreTo || tries > 20) {
-        _restoreTo = 0;
-      } else {
-        _restore(tries + 1);
-      }
-    });
   }
 
   @override
   void dispose() {
-    _saveOffset();
+    _save();
+    SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
     _scroll.dispose();
-    _progress.dispose();
+    _turn.dispose();
     super.dispose();
   }
 
@@ -95,24 +87,594 @@ class _BookPageState extends State<BookPage> {
       setState(() {
         _chapters = chs;
         _ch = widget.prefs.bookChapter(meta.id).clamp(0, chs.length - 1);
+        _frac = widget.prefs.bookFrac(meta.id);
       });
-      _restoreTo = widget.prefs.bookOffset(meta.id);
-      _restore();
+      _openScrollAt(_ch, _frac);
       widget.prefs.addBookHistory(bookEntry(widget.hub, meta, ownerName: widget.ownerName, ownerCid: widget.owner?.cid));
     } catch (e) {
       if (mounted) setState(() => _error = '$e');
     }
   }
 
-  void _go(int i) {
+  void _save() {
+    if (_chapters == null) return;
+    widget.prefs.setBookChapter(meta.id, _ch);
+    widget.prefs.setBookFrac(meta.id, _frac);
+  }
+
+  /// 跳到某章某位置（目录、上一章 / 下一章、进度条）
+  void _jump(int ch, [double frac = 0]) {
     final chs = _chapters;
-    if (chs == null || i < 0 || i >= chs.length) return;
+    if (chs == null) return;
+    ch = ch.clamp(0, chs.length - 1);
     HapticFeedback.selectionClick();
-    setState(() => _ch = i);
-    widget.prefs.setBookChapter(meta.id, i);
-    widget.prefs.setBookOffset(meta.id, 0);
-    _restoreTo = 0;
+    setState(() {
+      _ch = ch;
+      _frac = frac;
+      _pageIdx = null;
+    });
+    _save();
+    if (_mode == 'scroll') _openScrollAt(ch, frac);
+  }
+
+  /* ================================================================
+   *  正文样式（滚动和分页用同一套，分页测量才准确）
+   * ================================================================ */
+  TextStyle _body(Palette p) => TextStyle(fontFamily: serifFamily, fontSize: 17.5 * widget.prefs.readerScale, height: 1.95, letterSpacing: 0.3, color: p.text.withValues(alpha: 0.92));
+  TextStyle _head(Palette p, int level) => TextStyle(fontFamily: serifFamily, fontSize: (level <= 0 ? 24 : (level <= 2 ? 21 : 18.5)) * widget.prefs.readerScale, height: 1.4, fontWeight: FontWeight.w800, color: p.text);
+
+  /// 一章 → 段落列表（第一段是章标题；文章开头和文章名重复的一级标题不再显示）
+  List<_Seg> _segs(int ch) {
+    final c = _chapters![ch];
+    final blocks = toBlocks(c.body, meta.fmt);
+    if (meta.isArticle && blocks.isNotEmpty && blocks.first.kind == BlockKind.heading && blocks.first.text == meta.title) blocks.removeAt(0);
+    return [
+      _Seg(c.title, BlockKind.heading, 0, gap: 26),
+      for (final b in blocks)
+        switch (b.kind) {
+          BlockKind.heading => _Seg(b.text, BlockKind.heading, b.level, gap: 14),
+          BlockKind.rule => const _Seg('· · ·', BlockKind.rule, 0, gap: 18),
+          BlockKind.quote => _Seg(b.text, BlockKind.quote, 0, gap: 18),
+          BlockKind.item => _Seg('•  ${b.text}', BlockKind.item, 0, gap: 10),
+          BlockKind.para => _Seg(meta.fmt == 'md' ? b.text : '　　${b.text}', BlockKind.para, 0, gap: 18),
+        },
+    ];
+  }
+
+  TextStyle _segStyle(Palette p, _Seg s) => switch (s.kind) {
+        BlockKind.heading => _head(p, s.level),
+        BlockKind.quote => _body(p).copyWith(color: p.muted, fontSize: 16 * widget.prefs.readerScale),
+        BlockKind.rule => TextStyle(color: p.muted, letterSpacing: 6, fontSize: 15, height: 1.6),
+        _ => _body(p),
+      };
+
+  Widget _segView(Palette p, _Seg s) {
+    final t = Text(s.text, textAlign: s.kind == BlockKind.rule ? TextAlign.center : TextAlign.start, style: _segStyle(p, s));
+    return Padding(
+      padding: EdgeInsets.only(bottom: s.gap),
+      child: s.kind == BlockKind.quote
+          ? Container(
+              padding: const EdgeInsets.only(left: 14),
+              decoration: BoxDecoration(border: Border(left: BorderSide(color: brand.withValues(alpha: 0.6), width: 3))),
+              child: t,
+            )
+          : SizedBox(width: double.infinity, child: t),
+    );
+  }
+
+  /* ================================================================
+   *  连续滚动：从当前章开始，滚到底自动接上下一章；顶部可以回到上一章
+   * ================================================================ */
+  final _scroll = ScrollController();
+  int _first = 0, _last = 0; // 已加载的章节范围
+  final Map<int, GlobalKey> _heads = {};
+  double _restoreFrac = -1;
+  final _viewKey = GlobalKey();
+
+  void _openScrollAt(int ch, double frac) {
+    _first = _last = ch;
+    _heads.clear();
+    _restoreFrac = frac;
     if (_scroll.hasClients) _scroll.jumpTo(0);
+    _restoreScroll();
+  }
+
+  /// 懒加载列表的高度是边渲染边估算的：分几帧逐步跳到章内比例对应的位置
+  void _restoreScroll([int tries = 0]) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_scroll.hasClients || _restoreFrac < 0) return;
+      final pos = _scroll.position;
+      final target = _restoreFrac * (pos.maxScrollExtent + pos.viewportDimension * 0.5);
+      _scroll.jumpTo(target.clamp(0.0, pos.maxScrollExtent));
+      if (tries > 12 || _restoreFrac == 0) {
+        _restoreFrac = -1;
+      } else {
+        _restoreScroll(tries + 1);
+      }
+    });
+  }
+
+  double? _headTop(int ch) {
+    final box = _heads[ch]?.currentContext?.findRenderObject() as RenderBox?;
+    final view = _viewKey.currentContext?.findRenderObject() as RenderBox?;
+    if (box == null || view == null || !box.attached) return null;
+    return box.localToGlobal(Offset.zero, ancestor: view).dy;
+  }
+
+  void _onScroll() {
+    if (_mode != 'scroll' || !_scroll.hasClients || _restoreFrac >= 0) return;
+    final chs = _chapters;
+    if (chs == null) return;
+    final pos = _scroll.position;
+    // 快到底：接上下一章
+    if (pos.extentAfter < 1200 && _last < chs.length - 1) setState(() => _last++);
+    // 当前章 = 最后一个标题已经滚过屏幕上方 1/4 的章
+    var cur = _first;
+    for (var i = _first; i <= _last; i++) {
+      final top = _headTop(i);
+      if (top != null && top <= pos.viewportDimension * 0.25) cur = i;
+    }
+    final top = _headTop(cur);
+    final next = cur < _last ? _headTop(cur + 1) : null;
+    if (top != null) {
+      final h = next != null ? next - top : (pos.maxScrollExtent + pos.viewportDimension - (pos.pixels + top));
+      if (h > 0) _frac = ((-top + pos.viewportDimension * 0.25) / h).clamp(0.0, 1.0);
+    }
+    if (cur != _ch) {
+      setState(() => _ch = cur);
+      _save();
+    } else {
+      _saveThrottled();
+    }
+  }
+
+  DateTime _lastSave = DateTime(0);
+  void _saveThrottled() {
+    if (DateTime.now().difference(_lastSave).inMilliseconds < 800) return;
+    _lastSave = DateTime.now();
+    _save();
+  }
+
+  Widget _scrollView(Palette p) {
+    final chs = _chapters!;
+    final pad = MediaQuery.paddingOf(context);
+    final slivers = <Widget>[
+      SliverToBoxAdapter(child: SizedBox(height: pad.top + 18)),
+      if (_first > 0)
+        SliverToBoxAdapter(
+          child: Center(
+            child: TextButton.icon(
+              onPressed: () => _jump(_first - 1),
+              icon: const Icon(Icons.keyboard_arrow_up_rounded),
+              label: Text('上一章：${chs[_first - 1].title}', maxLines: 1, overflow: TextOverflow.ellipsis),
+              style: TextButton.styleFrom(foregroundColor: p.muted),
+            ),
+          ),
+        ),
+    ];
+    for (var ch = _first; ch <= _last; ch++) {
+      final segs = _segs(ch);
+      final key = _heads.putIfAbsent(ch, GlobalKey.new);
+      slivers.add(SliverPadding(
+        padding: const EdgeInsets.symmetric(horizontal: 24),
+        sliver: SliverList.builder(
+          itemCount: segs.length + (ch == 0 ? 1 : 0),
+          itemBuilder: (_, i) {
+            if (ch == 0 && i == 0) return _kicker(p);
+            final s = segs[i - (ch == 0 ? 1 : 0)];
+            final v = _segView(p, s);
+            return s == segs.first ? KeyedSubtree(key: key, child: Padding(padding: EdgeInsets.only(top: ch == _first ? 8 : 40), child: v)) : v;
+          },
+        ),
+      ));
+    }
+    slivers.add(SliverToBoxAdapter(
+      child: Padding(
+        padding: EdgeInsets.fromLTRB(24, 30, 24, 60 + pad.bottom),
+        child: Center(child: Text(_last == chs.length - 1 ? '— 完 —' : '继续上滑阅读下一章', style: TextStyle(fontSize: 13, color: p.muted, letterSpacing: 2))),
+      ),
+    ));
+    return CustomScrollView(key: _viewKey, controller: _scroll, physics: const BouncingScrollPhysics(), slivers: slivers);
+  }
+
+  Widget _kicker(Palette p) => Padding(
+        padding: const EdgeInsets.only(bottom: 10, top: 8),
+        child: Text(
+          meta.isArticle ? '读者圈文章 · ${widget.ownerName ?? ''} · ${fmtWords(meta.words)}' : '${widget.ownerName ?? ''} 的书摊 · ${fmtWords(meta.words)}',
+          style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: brand, letterSpacing: 0.4),
+        ),
+      );
+
+  /* ================================================================
+   *  分页：按屏幕大小把一章切成页；左右翻页（平移）/ 仿真翻书（3D）
+   * ================================================================ */
+  final Map<int, List<List<_Seg>>> _pages = {};
+  String _pageKey = '';
+  int? _pageIdx; // 当前章里的第几页；null = 按 _frac 换算
+  late final AnimationController _turn;
+  int _dir = 0; // 1 向后翻，-1 向前翻
+  Size _pageSize = Size.zero;
+
+  List<List<_Seg>> _paginate(Palette p, int ch, Size size) {
+    final key = '${size.width.round()}x${size.height.round()}@${widget.prefs.readerScale}@${p.text.toARGB32()}';
+    if (key != _pageKey) {
+      _pages.clear();
+      _pageKey = key;
+    }
+    return _pages.putIfAbsent(ch, () {
+      final scaler = MediaQuery.textScalerOf(context);
+      final w = size.width, h = size.height;
+      final pages = <List<_Seg>>[];
+      var cur = <_Seg>[];
+      var used = 0.0;
+      void flush() {
+        // 页尾那段的段后间距不占本页空间
+        if (cur.isNotEmpty) cur[cur.length - 1] = _Seg(cur.last.text, cur.last.kind, cur.last.level);
+        if (cur.isNotEmpty) pages.add(cur);
+        cur = [];
+        used = 0;
+      }
+
+      for (final s in _segs(ch)) {
+        var text = s.text;
+        final style = _segStyle(p, s);
+        final width = s.kind == BlockKind.quote ? w - 17 : w;
+        while (text.isNotEmpty) {
+          final tp = TextPainter(text: TextSpan(text: text, style: style), textDirection: TextDirection.ltr, textScaler: scaler)..layout(maxWidth: width);
+          if (used + tp.height <= h) {
+            cur.add(_Seg(text, s.kind, s.level, gap: s.gap));
+            used += tp.height + s.gap;
+            break;
+          }
+          // 放不下：按行切，能放几行放几行，剩下的到下一页
+          final lines = tp.computeLineMetrics();
+          var fit = 0;
+          var y = 0.0;
+          while (fit < lines.length && used + y + lines[fit].height <= h) {
+            y += lines[fit].height;
+            fit++;
+          }
+          if (fit == 0) {
+            if (cur.isNotEmpty) {
+              flush();
+              continue;
+            }
+            fit = 1; // 一行都放不下的极端情况：硬放一行，避免死循环
+          }
+          final end = tp.getLineBoundary(tp.getPositionForOffset(Offset(width - 1, y - lines[fit - 1].height / 2))).end;
+          final cut = end <= 0 || end >= text.length ? text.length : end;
+          cur.add(_Seg(text.substring(0, cut), s.kind, s.level));
+          text = text.substring(cut);
+          flush();
+        }
+      }
+      flush();
+      return pages.isEmpty ? [<_Seg>[]] : pages;
+    });
+  }
+
+  int _curPage(List<List<_Seg>> pages) => (_pageIdx ?? (_frac * pages.length).floor()).clamp(0, pages.length - 1);
+
+  /// 相对当前页的上一页 / 下一页（跨章）；没有了返回 null
+  (int, int)? _neighbor(Palette p, int dir) {
+    final chs = _chapters!;
+    final pages = _paginate(p, _ch, _pageSize);
+    final i = _curPage(pages) + dir;
+    if (i >= 0 && i < pages.length) return (_ch, i);
+    final ch = _ch + dir;
+    if (ch < 0 || ch >= chs.length) return null;
+    return (ch, dir > 0 ? 0 : _paginate(p, ch, _pageSize).length - 1);
+  }
+
+  void _setPage(int ch, int idx) {
+    final pages = _paginate(context.pal, ch, _pageSize);
+    final changed = ch != _ch;
+    setState(() {
+      _ch = ch;
+      _pageIdx = idx;
+      _frac = pages.length <= 1 ? 0 : idx / pages.length;
+    });
+    changed ? _save() : _saveThrottled(); // 换章立即保存
+  }
+
+  Future<void> _flip(int dir) async {
+    if (_turn.isAnimating) return;
+    final to = _neighbor(context.pal, dir);
+    if (to == null) {
+      HapticFeedback.lightImpact();
+      return;
+    }
+    setState(() => _dir = dir);
+    await _turn.forward(from: _turn.value);
+    _setPage(to.$1, to.$2);
+    setState(() => _dir = 0);
+    _turn.value = 0;
+  }
+
+  void _dragUpdate(DragUpdateDetails d) {
+    if (_turn.isAnimating) return;
+    if (_dir == 0) {
+      final dir = d.delta.dx < 0 ? 1 : -1;
+      if (_neighbor(context.pal, dir) == null) return;
+      setState(() => _dir = dir);
+    }
+    _turn.value = (_turn.value + (-d.delta.dx * _dir) / _pageSize.width).clamp(0.0, 1.0);
+  }
+
+  Future<void> _dragEnd(DragEndDetails d) async {
+    if (_dir == 0) return;
+    final v = -(d.primaryVelocity ?? 0) * _dir;
+    if (_turn.value > 0.3 || v > 400) {
+      final dir = _dir;
+      final to = _neighbor(context.pal, dir)!;
+      await _turn.forward();
+      _setPage(to.$1, to.$2);
+    } else {
+      await _turn.reverse();
+    }
+    setState(() => _dir = 0);
+    _turn.value = 0;
+  }
+
+  Widget _pageView(Palette p, int ch, int idx, List<List<_Seg>> pages, EdgeInsets pad) {
+    final chs = _chapters!;
+    return ColoredBox(
+      color: p.bg,
+      child: Padding(
+        padding: EdgeInsets.fromLTRB(24, pad.top + 18, 24, pad.bottom + 10),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          SizedBox(
+            width: _pageSize.width,
+            height: _pageSize.height,
+            // 测量和实际排版可能差一两个像素：裁掉而不是报溢出
+            child: SingleChildScrollView(
+              physics: const NeverScrollableScrollPhysics(),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [for (final s in pages[idx]) _segView(p, s)]),
+            ),
+          ),
+          const Spacer(),
+          Row(children: [
+            Expanded(child: Text(chs[ch].title, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 11, color: p.muted))),
+            Text('${idx + 1} / ${pages.length}', style: TextStyle(fontSize: 11, color: p.muted, fontFeatures: const [FontFeature.tabularFigures()])),
+          ]),
+        ]),
+      ),
+    );
+  }
+
+  Widget _paged(Palette p) {
+    final pad = MediaQuery.paddingOf(context);
+    return LayoutBuilder(builder: (context, box) {
+      // 正文区域：去掉左右边距、上下安全区和页脚
+      _pageSize = Size(box.maxWidth - 48, box.maxHeight - pad.top - 18 - pad.bottom - 10 - 24);
+      final pages = _paginate(p, _ch, _pageSize);
+      final idx = _curPage(pages);
+      final here = _pageView(p, _ch, idx, pages, pad);
+      final to = _dir == 0 ? null : _neighbor(p, _dir);
+      final other = to == null ? null : _pageView(p, to.$1, to.$2, _paginate(p, to.$1, _pageSize), pad);
+      final w = box.maxWidth;
+      return AnimatedBuilder(
+        animation: _turn,
+        builder: (context, _) {
+          final t = _turn.value;
+          if (other == null) return here;
+          // 向后翻：当前页在上层翻走 / 滑走，下一页在下面；向前翻：上一页从左边翻回 / 滑回来盖住当前页
+          final top = _dir > 0 ? here : other;
+          final under = _dir > 0 ? other : here;
+          final progress = _dir > 0 ? t : 1 - t; // 上层页「离开」的程度
+          Widget moving;
+          if (_mode == 'flip') {
+            moving = Transform(
+              alignment: Alignment.centerLeft,
+              transform: Matrix4.identity()
+                ..setEntry(3, 2, 0.0011)
+                ..rotateY(-progress * math.pi / 2),
+              child: Stack(children: [
+                top,
+                // 翻起来的纸面变暗，像光照
+                Positioned.fill(child: IgnorePointer(child: ColoredBox(color: Colors.black.withValues(alpha: 0.18 * progress)))),
+              ]),
+            );
+          } else {
+            moving = Transform.translate(offset: Offset(-progress * w, 0), child: top);
+          }
+          return Stack(children: [
+            under,
+            // 下面那页的阴影：翻得越多越亮
+            Positioned.fill(child: IgnorePointer(child: ColoredBox(color: Colors.black.withValues(alpha: 0.12 * (1 - progress))))),
+            DecoratedBox(
+              decoration: BoxDecoration(boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.18 * (1 - progress)), blurRadius: 18)]),
+              child: moving,
+            ),
+          ]);
+        },
+      );
+    });
+  }
+
+  /* ================================================================
+   *  界面
+   * ================================================================ */
+  void _toggleUi() {
+    HapticFeedback.selectionClick();
+    setState(() {
+      _ui = !_ui;
+      _panel = null;
+    });
+    SystemChrome.setEnabledSystemUIMode(_ui ? SystemUiMode.edgeToEdge : SystemUiMode.immersiveSticky);
+  }
+
+  void _tapUp(TapUpDetails d) {
+    if (_ui) return _toggleUi();
+    final w = MediaQuery.sizeOf(context).width;
+    final x = d.localPosition.dx;
+    if (_mode != 'scroll' && x < w * 0.3) {
+      _flip(-1);
+    } else if (_mode != 'scroll' && x > w * 0.7) {
+      _flip(1);
+    } else {
+      _toggleUi();
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.pal;
+    final chs = _chapters;
+    return Scaffold(
+      backgroundColor: p.bg,
+      body: chs == null
+          ? SafeArea(child: Stack(children: [_loading(p), Positioned(left: 4, top: 4, child: BackButton(color: p.text))]))
+          : ListenableBuilder(
+              listenable: widget.prefs,
+              builder: (context, _) => Stack(children: [
+                Positioned.fill(
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTapUp: _tapUp,
+                    onHorizontalDragUpdate: _mode == 'scroll' ? null : _dragUpdate,
+                    onHorizontalDragEnd: _mode == 'scroll' ? null : _dragEnd,
+                    child: _mode == 'scroll' ? _scrollView(p) : _paged(p),
+                  ),
+                ),
+                _topBar(p, chs),
+                _bottomBar(p, chs),
+              ]),
+            ),
+    );
+  }
+
+  Widget _topBar(Palette p, List<Chapter> chs) {
+    final top = MediaQuery.paddingOf(context).top;
+    return AnimatedPositioned(
+      duration: const Duration(milliseconds: 220),
+      curve: Curves.easeOutCubic,
+      left: 0,
+      right: 0,
+      top: _ui ? 0 : -(top + 70),
+      child: Material(
+        color: p.panel,
+        elevation: 2,
+        child: Padding(
+          padding: EdgeInsets.fromLTRB(4, top + 2, 16, 6),
+          child: Row(children: [
+            BackButton(color: p.text),
+            const SizedBox(width: 2),
+            Expanded(
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+                Text(meta.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontFamily: serifFamily, fontSize: 17, fontWeight: FontWeight.w700, color: p.text)),
+                if (!meta.isArticle)
+                  Text(chs[_ch].title, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12, color: p.muted)),
+              ]),
+            ),
+          ]),
+        ),
+      ),
+    );
+  }
+
+  Widget _bottomBar(Palette p, List<Chapter> chs) {
+    final bottom = MediaQuery.paddingOf(context).bottom;
+    final fav = widget.prefs.isBookFav(meta.id);
+    Widget tool(IconData icon, String label, VoidCallback onTap, {bool on = false}) => Expanded(
+          child: InkWell(
+            borderRadius: BorderRadius.circular(12),
+            onTap: onTap,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 8),
+              child: Column(mainAxisSize: MainAxisSize.min, children: [
+                Icon(icon, size: 22, color: on ? brand : p.text),
+                const SizedBox(height: 4),
+                Text(label, style: TextStyle(fontSize: 11.5, color: on ? brand : p.text)),
+              ]),
+            ),
+          ),
+        );
+    return AnimatedPositioned(
+      duration: const Duration(milliseconds: 220),
+      curve: Curves.easeOutCubic,
+      left: 0,
+      right: 0,
+      bottom: _ui ? 0 : -(bottom + 260),
+      child: Material(
+        color: p.panel,
+        elevation: 8,
+        child: Padding(
+          padding: EdgeInsets.fromLTRB(12, 10, 12, bottom + 8),
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            if (_panel == 'font') _fontRow(p),
+            if (_panel == 'mode') _modeRow(p),
+            if (chs.length > 1)
+              Row(children: [
+                TextButton(onPressed: _ch > 0 ? () => _jump(_ch - 1) : null, child: const Text('上一章')),
+                Expanded(
+                  child: Slider(
+                    value: _ch.toDouble(),
+                    max: (chs.length - 1).toDouble(),
+                    divisions: chs.length - 1,
+                    label: chs[_ch].title,
+                    activeColor: brand,
+                    onChanged: (v) => setState(() {
+                      _ch = v.round();
+                      _frac = 0;
+                      _pageIdx = 0;
+                    }),
+                    onChangeEnd: (v) => _jump(v.round()),
+                  ),
+                ),
+                TextButton(onPressed: _ch < chs.length - 1 ? () => _jump(_ch + 1) : null, child: const Text('下一章')),
+              ]),
+            Row(children: [
+              if (chs.length > 1) tool(Icons.format_list_bulleted_rounded, '目录', _toc),
+              tool(Icons.text_fields_rounded, '字号', () => setState(() => _panel = _panel == 'font' ? null : 'font'), on: _panel == 'font'),
+              tool(Icons.auto_stories_outlined, '翻页', () => setState(() => _panel = _panel == 'mode' ? null : 'mode'), on: _panel == 'mode'),
+              tool(fav ? Icons.bookmark_rounded : Icons.bookmark_border_rounded, fav ? '已收藏' : '收藏', () {
+                HapticFeedback.selectionClick();
+                widget.prefs.toggleBookFav(bookEntry(widget.hub, meta, ownerName: widget.ownerName, ownerCid: widget.owner?.cid));
+              }, on: fav),
+              tool(Icons.ios_share_rounded, '推荐', () => shareBook(context, widget.hub, meta, ownerCid: widget.owner?.cid)),
+            ]),
+          ]),
+        ),
+      ),
+    );
+  }
+
+  Widget _fontRow(Palette p) {
+    final v = widget.prefs.readerScale;
+    void set(double x) {
+      HapticFeedback.selectionClick();
+      _pageIdx = null; // 换字号后按章内比例重新定位
+      widget.prefs.setReaderScale(x);
+    }
+
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 6),
+      child: Row(children: [
+        IconButton(onPressed: v > 0.86 ? () => set(v - 0.05) : null, icon: const Text('A-', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700))),
+        Expanded(child: Slider(value: v, min: 0.85, max: 1.3, divisions: 9, activeColor: brand, onChanged: set)),
+        IconButton(onPressed: v < 1.29 ? () => set(v + 0.05) : null, icon: const Text('A+', style: TextStyle(fontSize: 19, fontWeight: FontWeight.w700))),
+      ]),
+    );
+  }
+
+  Widget _modeRow(Palette p) {
+    const modes = [('scroll', '连续滚动', Icons.swap_vert_rounded), ('slide', '左右翻页', Icons.swap_horiz_rounded), ('flip', '仿真翻书', Icons.menu_book_rounded)];
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: SegmentedButton<String>(
+        segments: [for (final m in modes) ButtonSegment(value: m.$1, label: Text(m.$2), icon: Icon(m.$3, size: 18))],
+        selected: {_mode},
+        showSelectedIcon: false,
+        onSelectionChanged: (s) {
+          HapticFeedback.selectionClick();
+          final m = s.first;
+          setState(() => _pageIdx = null);
+          widget.prefs.setReaderMode(m);
+          if (m == 'scroll') _openScrollAt(_ch, _frac);
+        },
+      ),
+    );
   }
 
   void _toc() {
@@ -138,7 +700,7 @@ class _BookPageState extends State<BookPage> {
                 itemBuilder: (_, i) => InkWell(
                   onTap: () {
                     Navigator.pop(ctx);
-                    _go(i);
+                    _jump(i);
                   },
                   child: Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 24),
@@ -156,62 +718,6 @@ class _BookPageState extends State<BookPage> {
           ]),
         );
       },
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final p = context.pal;
-    final chs = _chapters;
-    return Scaffold(
-      appBar: AppBar(
-        backgroundColor: p.bg,
-        surfaceTintColor: Colors.transparent,
-        titleSpacing: 0,
-        title: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text(meta.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontFamily: serifFamily, fontSize: 16.5, fontWeight: FontWeight.w700, color: p.text)),
-          if (chs != null && !meta.isArticle)
-            Text(chs[_ch].title, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 11.5, color: p.muted)),
-        ]),
-        actions: [
-          ListenableBuilder(
-            listenable: widget.prefs,
-            builder: (context, _) {
-              final fav = widget.prefs.isBookFav(meta.id);
-              return IconButton(
-                tooltip: fav ? '取消收藏' : '收藏',
-                onPressed: () {
-                  HapticFeedback.selectionClick();
-                  widget.prefs.toggleBookFav(bookEntry(widget.hub, meta, ownerName: widget.ownerName, ownerCid: widget.owner?.cid));
-                },
-                icon: Icon(fav ? Icons.bookmark_rounded : Icons.bookmark_border_rounded, color: fav ? brand : p.text),
-              );
-            },
-          ),
-          IconButton(
-            tooltip: '推荐给圈子里的人',
-            onPressed: () => shareBook(context, widget.hub, meta, ownerCid: widget.owner?.cid),
-            icon: Icon(Icons.ios_share_rounded, color: p.text),
-          ),
-          if (chs != null && chs.length > 1) IconButton(onPressed: _toc, icon: Icon(Icons.format_list_bulleted_rounded, color: p.text)),
-          IconButton(
-            onPressed: () {
-              HapticFeedback.selectionClick();
-              final v = widget.prefs.readerScale;
-              widget.prefs.setReaderScale(v >= 1.25 ? 0.85 : v + 0.1);
-            },
-            icon: Icon(Icons.text_fields_rounded, color: p.text),
-          ),
-        ],
-        bottom: PreferredSize(
-          preferredSize: const Size.fromHeight(2.5),
-          child: ValueListenableBuilder(
-            valueListenable: _progress,
-            builder: (_, v, _) => Align(alignment: Alignment.centerLeft, child: FractionallySizedBox(widthFactor: chs == null ? 0 : v, child: Container(height: 2.5, color: brand))),
-          ),
-        ),
-      ),
-      body: chs == null ? _loading(p) : _reader(p, chs),
     );
   }
 
@@ -269,107 +775,4 @@ class _BookPageState extends State<BookPage> {
     );
   }
 
-  Widget _reader(Palette p, List<Chapter> chs) {
-    final c = chs[_ch];
-    return ListenableBuilder(
-      listenable: widget.prefs,
-      builder: (context, _) {
-        final s = widget.prefs.readerScale;
-        final blocks = toBlocks(c.body, meta.fmt);
-        // 文章开头的一级标题和文章名相同时不重复显示
-        if (meta.isArticle && blocks.isNotEmpty && blocks.first.kind == BlockKind.heading && blocks.first.text == meta.title) blocks.removeAt(0);
-        final body = TextStyle(fontFamily: serifFamily, fontSize: 17.5 * s, height: 1.95, letterSpacing: 0.3, color: p.text.withValues(alpha: 0.92));
-        return ListView.builder(
-          key: ValueKey(_ch),
-          controller: _scroll,
-          physics: const BouncingScrollPhysics(),
-          padding: EdgeInsets.fromLTRB(24, 18, 24, 40 + MediaQuery.paddingOf(context).bottom),
-          itemCount: blocks.length + 2,
-          itemBuilder: (_, i) {
-            if (i == 0) {
-              return Padding(
-                padding: const EdgeInsets.only(bottom: 26, top: 8),
-                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  if (_ch == 0) ...[
-                    Text(meta.isArticle ? '读者圈文章 · ${widget.ownerName ?? ''} · ${fmtWords(meta.words)}' : '${widget.ownerName ?? ''} 的书摊 · ${fmtWords(meta.words)}', style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: brand, letterSpacing: 0.4)),
-                    const SizedBox(height: 10),
-                  ],
-                  Text(c.title, style: TextStyle(fontFamily: serifFamily, fontSize: 24 * s, height: 1.35, fontWeight: FontWeight.w800, color: p.text)),
-                ]),
-              );
-            }
-            if (i == blocks.length + 1) return _pager(p, chs);
-            final b = blocks[i - 1];
-            return switch (b.kind) {
-              BlockKind.heading => Padding(
-                  padding: const EdgeInsets.only(top: 10, bottom: 14),
-                  child: Text(b.text, style: TextStyle(fontFamily: serifFamily, fontSize: (b.level <= 2 ? 21 : 18.5) * s, height: 1.45, fontWeight: FontWeight.w800, color: p.text)),
-                ),
-              BlockKind.rule => Padding(padding: const EdgeInsets.symmetric(vertical: 18), child: Center(child: Text('· · ·', style: TextStyle(color: p.muted, letterSpacing: 6)))),
-              BlockKind.quote => Container(
-                  margin: const EdgeInsets.only(bottom: 18),
-                  padding: const EdgeInsets.fromLTRB(14, 2, 0, 2),
-                  decoration: BoxDecoration(border: Border(left: BorderSide(color: brand.withValues(alpha: 0.6), width: 3))),
-                  child: Text(b.text, style: body.copyWith(color: p.muted, fontSize: 16 * s)),
-                ),
-              BlockKind.item => Padding(
-                  padding: const EdgeInsets.only(bottom: 10, left: 4),
-                  child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                    Text('•  ', style: body.copyWith(color: brand)),
-                    Expanded(child: Text(b.text, style: body)),
-                  ]),
-                ),
-              BlockKind.para => Padding(padding: const EdgeInsets.only(bottom: 18), child: Text(meta.fmt == 'md' ? b.text : '　　${b.text}', style: body)),
-            };
-          },
-        );
-      },
-    );
-  }
-
-  Widget _pager(Palette p, List<Chapter> chs) {
-    Widget btn(String label, int to, {bool primary = false}) {
-      final ok = to >= 0 && to < chs.length;
-      return Expanded(
-        child: Pressable(
-          onTap: ok ? () => _go(to) : null,
-          child: Opacity(
-            opacity: ok ? 1 : 0.35,
-            child: Container(
-              height: 46,
-              alignment: Alignment.center,
-              decoration: BoxDecoration(
-                color: primary ? p.text : p.panel,
-                border: Border.all(color: primary ? p.text : p.line),
-                borderRadius: BorderRadius.circular(23),
-              ),
-              child: Text(label, style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: primary ? p.bg : p.text)),
-            ),
-          ),
-        ),
-      );
-    }
-
-    return Padding(
-      padding: const EdgeInsets.only(top: 20),
-      child: Column(children: [
-        if (_ch == chs.length - 1) ...[
-          Text('— 完 —', style: TextStyle(fontSize: 13, color: p.muted, letterSpacing: 4)),
-          const SizedBox(height: 22),
-        ],
-        if (chs.length > 1) Row(children: [
-          btn('上一章', _ch - 1),
-          const SizedBox(width: 12),
-          if (chs.length > 1) ...[
-            Pressable(
-              onTap: _toc,
-              child: Text('${_ch + 1} / ${chs.length}', style: TextStyle(fontSize: 13, color: p.muted, fontFeatures: const [FontFeature.tabularFigures()])),
-            ),
-            const SizedBox(width: 12),
-          ],
-          btn('下一章', _ch + 1, primary: true),
-        ]),
-      ]),
-    );
-  }
 }

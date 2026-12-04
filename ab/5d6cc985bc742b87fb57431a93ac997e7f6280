@@ -1,0 +1,19 @@
+mobile/lib/folio/inbox_page.dart
+  s_5a50fd21bb70c7::t_b1f3400c0b6313 70-71,73-74
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.4.1",
+  "base_commit_sha": "ab5d6cc985bc742b87fb57431a93ac997e7f6280",
+  "prompts": {},
+  "sessions": {
+    "s_5a50fd21bb70c7": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "77b1795f-9a2a-4f2c-b549-336f93c667b9",
+        "model": "unknown"
+      },
+      "human_author": "mrxf <zhshy123@foxmail.com>"
+    }
+  }
+}

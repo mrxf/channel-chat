@@ -1,4 +1,4 @@
-// 主界面：顶栏（会话名 + 在线状态）、消息流、底部输入框
+// 会话页（读者圈讨论 / 私信）：顶栏、消息流、底部输入框；从「消息」列表推入
 import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
@@ -14,7 +14,6 @@ import '../core/native.dart';
 import '../core/net.dart';
 import '../core/prefs.dart';
 import 'call_overlay.dart';
-import 'drawer.dart';
 import 'messages.dart';
 import 'settings_page.dart';
 import 'sheets.dart';
@@ -22,15 +21,16 @@ import 'theme.dart';
 import 'widgets.dart';
 
 class ChatPage extends StatefulWidget {
-  const ChatPage({super.key, required this.chat, required this.prefs});
+  const ChatPage({super.key, required this.chat, required this.prefs, required this.conv, required this.onLeave});
   final ChatController chat;
   final Prefs prefs;
+  final String conv;
+  final Future<void> Function(BuildContext) onLeave;
   @override
   State<ChatPage> createState() => _ChatPageState();
 }
 
 class _ChatPageState extends State<ChatPage> with SingleTickerProviderStateMixin {
-  final _scaffold = GlobalKey<ScaffoldState>();
   final _input = TextEditingController();
   final _focus = FocusNode();
   final _scroll = ScrollController();
@@ -52,6 +52,10 @@ class _ChatPageState extends State<ChatPage> with SingleTickerProviderStateMixin
   @override
   void initState() {
     super.initState();
+    chat.switchConv(widget.conv);
+    _lastConv = chat.active;
+    _lastCount = chat.timeline(chat.active).length;
+    chat.viewing = true;
     _toastSub = chat.toasts.listen(_toast);
     _nudgeSub = chat.nudges.listen((_) => _shake.forward(from: 0));
     _recTickSub = Native.voiceRecordTicks.listen((e) {
@@ -80,7 +84,7 @@ class _ChatPageState extends State<ChatPage> with SingleTickerProviderStateMixin
     await prefs.setBatteryAsked();
     if (!mounted) return;
     final extra = switch (rom) {
-      'oppo' => '\n\nColorOS（OPPO / 一加 / 真我）还需在「应用详情 → 耗电管理」开启「完全允许后台行为」与「自启动」，并在最近任务下拉锁定 ChatBuddy，否则锁屏或回桌面会断线。',
+      'oppo' => '\n\nColorOS（OPPO / 一加 / 真我）还需在「应用详情 → 耗电管理」开启「完全允许后台行为」与「自启动」，并在最近任务下拉锁定 拾页，否则锁屏或回桌面会断线。',
       'xiaomi' => '\n\n澎湃 / MIUI 还建议在「设置 → 后台 → 系统后台管理」将省电策略设为「无限制」并锁定任务。',
       'huawei' || 'honor' => '\n\n鸿蒙 / MagicOS 还建议在「设置 → 后台 → 系统后台管理」关闭自动管理、允许后台活动并锁定任务。',
       'vivo' => '\n\nOriginOS 还建议在「设置 → 后台 → 系统后台管理」开启允许后台高耗电并锁定任务。',
@@ -90,7 +94,7 @@ class _ChatPageState extends State<ChatPage> with SingleTickerProviderStateMixin
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('允许在后台运行'),
-        content: Text('ChatBuddy 会在通知栏常驻一条提示，切到后台、锁屏后也保持在线，别人发的消息照常能收到。\n\n部分手机会限制后台应用，建议在接下来的系统设置中选择「允许」。$extra'),
+        content: Text('拾页 会在通知栏常驻一条提示，切到后台、锁屏后也保持在线，别人发的消息照常能收到。\n\n部分手机会限制后台应用，建议在接下来的系统设置中选择「允许」。$extra'),
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('以后再说')),
           FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('去设置')),
@@ -109,6 +113,7 @@ class _ChatPageState extends State<ChatPage> with SingleTickerProviderStateMixin
   @override
   void dispose() {
     chat.removeListener(_onChat);
+    chat.viewing = false;
     _toastSub?.cancel();
     _nudgeSub?.cancel();
     _recTickSub?.cancel();
@@ -152,29 +157,9 @@ class _ChatPageState extends State<ChatPage> with SingleTickerProviderStateMixin
     }
   }
 
-  Future<void> _confirmLeave() async {
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('退出会话？'),
-        content: const Text('内存里的所有消息会立即清除，无法恢复。'),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('取消')),
-          TextButton(onPressed: () => Navigator.pop(ctx, true), style: TextButton.styleFrom(foregroundColor: context.pal.bad), child: const Text('退出')),
-        ],
-      ),
-    );
-    if (ok == true) {
-      if (!mounted) return;
-      Navigator.of(context).popUntil((r) => r.isFirst);
-      chat.leave();
-    }
-  }
-
   void _openSettings() {
-    if (_scaffold.currentState?.isDrawerOpen ?? false) Navigator.of(context).pop();
     Navigator.of(context).push(MaterialPageRoute<void>(
-      builder: (_) => SettingsPage(chat: chat, prefs: widget.prefs, onLeave: _confirmLeave),
+      builder: (_) => SettingsPage(chat: chat, prefs: widget.prefs, onLeave: () => widget.onLeave(context)),
     ));
   }
 
@@ -184,7 +169,7 @@ class _ChatPageState extends State<ChatPage> with SingleTickerProviderStateMixin
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('清空会话？'),
-        content: Text(peer != null ? '你和 ${chat.labelOf(peer).text} 的屏幕都会被清空。' : '群聊里所有在线成员的屏幕都会被清空。'),
+        content: Text(peer != null ? '你和 ${chat.labelOf(peer).text} 的屏幕都会被清空。' : '读者圈里所有在线成员的屏幕都会被清空。'),
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('取消')),
           TextButton(onPressed: () => Navigator.pop(ctx, true), style: TextButton.styleFrom(foregroundColor: context.pal.bad), child: const Text('清空')),
@@ -370,27 +355,16 @@ class _ChatPageState extends State<ChatPage> with SingleTickerProviderStateMixin
         if (didPop) return;
         if (chat.call.active && !chat.call.minimized) {
           chat.call.setMinimized(true);
-        } else if (_scaffold.currentState?.isDrawerOpen ?? false) {
-          Navigator.of(context).pop();
-        } else if (chat.active != group) {
-          chat.switchConv(group);
         } else {
-          Native.moveToBack();
+          Navigator.of(context).pop();
         }
       },
-      child: Stack(children: [
-        Scaffold(
-          key: _scaffold,
-          drawerEdgeDragWidth: 48,
-          drawer: ConvDrawer(chat: chat, onSettings: _openSettings, onLeave: _confirmLeave),
-          onDrawerChanged: (open) {
-            if (open) _focus.unfocus();
-          },
+      child: Scaffold(
           appBar: PreferredSize(
             preferredSize: const Size.fromHeight(60),
             child: _TopBar(
               chat: chat,
-              onMenu: () => _scaffold.currentState?.openDrawer(),
+              onMenu: () => Navigator.of(context).maybePop(),
               onSettings: _openSettings,
               onClear: _confirmClear,
               onCallAudio: () => chat.startDirectCall(video: false),
@@ -471,9 +445,7 @@ class _ChatPageState extends State<ChatPage> with SingleTickerProviderStateMixin
             ),
           ]),
         ),
-        ),
-        CallFullOverlay(chat: chat, onToggleCam: chat.toggleCallCam),
-      ]),
+      ),
     );
   }
 }
@@ -503,7 +475,7 @@ class _TopBar extends StatelessWidget {
       listenable: chat,
       builder: (context, _) {
         final peer = chat.convPeer(chat.active);
-        final title = peer != null ? chat.labelOf(peer).text : '群聊';
+        final title = peer != null ? chat.labelOf(peer).text : '读者圈';
         final online = chat.conn == ConnState.online;
         String sub;
         Color dot;
@@ -515,7 +487,7 @@ class _TopBar extends StatelessWidget {
           dot = peer.online ? p.good : p.muted;
         } else {
           final n = chat.onlineMembers.length;
-          sub = n > 0 ? '${n + 1} 人在线' : '等待其他人加入';
+          sub = n > 0 ? '公共讨论 · ${n + 1} 人在线' : '公共讨论 · 等待其他读者';
           dot = n > 0 ? p.good : p.muted;
         }
         final elsewhere = chat.unreadElsewhere;
@@ -526,9 +498,8 @@ class _TopBar extends StatelessWidget {
             icon: Badge(
               isLabelVisible: elsewhere > 0,
               backgroundColor: brand,
-              smallSize: 9,
-              label: Text('$elsewhere'),
-              child: Icon(Icons.menu_rounded, color: p.text),
+              smallSize: 8,
+              child: Icon(Icons.arrow_back_rounded, color: p.text),
             ),
           ),
           title: Column(mainAxisSize: MainAxisSize.min, children: [
@@ -569,7 +540,7 @@ class _TopBar extends StatelessWidget {
                   case 'share':
                     final addr = shortServer(chat.wsUrl!);
                     Clipboard.setData(ClipboardData(text: addr));
-                    chat.toast('已复制服务器地址 $addr（口令请单独告诉对方）');
+                    chat.toast('已复制圈子地址 $addr（邀请码请单独告诉对方）');
                   case 'settings':
                     onSettings();
                 }
@@ -578,7 +549,7 @@ class _TopBar extends StatelessWidget {
                 _menu('wipe', Icons.cleaning_services_outlined, '清屏', '只清空自己的屏幕', p),
                 _menu('clear', Icons.local_fire_department_outlined, '清空会话', '双方屏幕一起清空', p, danger: true),
                 const PopupMenuDivider(),
-                _menu('share', Icons.link_rounded, '复制服务器地址', null, p),
+                _menu('share', Icons.link_rounded, '复制圈子地址', null, p),
                 _menu('settings', Icons.tune_rounded, '设置', null, p),
               ],
             ),
@@ -661,7 +632,7 @@ class _EmptyState extends StatelessWidget {
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 32),
             child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
-              const SpinningMark(size: 34, spinning: false),
+              Image.asset('assets/illustrations/empty-inbox.png', width: 180),
               const SizedBox(height: 18),
               Text(
                 '${_greeting()}，${chat.name}',
@@ -670,7 +641,7 @@ class _EmptyState extends StatelessWidget {
               ),
               const SizedBox(height: 10),
               Text(
-                peer != null ? '与 ${chat.labelOf(peer).text} 的私聊，只有你们两人能收到' : (chat.onlineMembers.isEmpty ? '把服务器地址和口令发给对方，对方加入后就能开始聊天' : '群聊里的消息，在线的人都能看到'),
+                peer != null ? '与 ${chat.labelOf(peer).text} 的私信，只有你们两人能看到' : (chat.onlineMembers.isEmpty ? '把圈子地址和邀请码发给朋友，一起来聊聊读过的文章' : '读者圈里的讨论，在线的读者都能看到'),
                 textAlign: TextAlign.center,
                 style: TextStyle(fontSize: 14.5, color: p.muted, height: 1.5),
               ),
@@ -739,7 +710,7 @@ class _Composer extends StatelessWidget {
       listenable: chat,
       builder: (context, _) {
         final peer = chat.convPeer(chat.active);
-        final hint = peer != null ? '发消息给 ${chat.labelOf(peer).text}' : '回复群聊';
+        final hint = peer != null ? '私信 ${chat.labelOf(peer).text}' : '参与讨论…';
         return SafeArea(
           top: false,
           minimum: const EdgeInsets.only(bottom: 8),

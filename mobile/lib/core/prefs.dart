@@ -52,6 +52,36 @@ class Prefs extends ChangeNotifier {
   bool get batteryAsked => _sp.getBool('batteryAsked') ?? false;
   ThemeMode get themeMode => ThemeMode.values.firstWhere((m) => m.name == _sp.getString('theme'), orElse: () => ThemeMode.system);
 
+  /* ---- 阅读首页（拾页）：收藏、最近阅读、正文字号、离开时自动回到首页 ---- */
+  List<String> get bookmarks => _sp.getStringList('bookmarks') ?? const [];
+  List<String> get history => _sp.getStringList('history') ?? const [];
+  double get readerScale => _sp.getDouble('readerScale') ?? 1.0;
+  bool get autoHide => _sp.getBool('autoHide') ?? true;
+
+  bool isBookmarked(String id) => bookmarks.contains(id);
+
+  Future<void> toggleBookmark(String id) async {
+    final list = [...bookmarks];
+    list.contains(id) ? list.remove(id) : list.insert(0, id);
+    await _sp.setStringList('bookmarks', list);
+    notifyListeners();
+  }
+
+  Future<void> addHistory(String id) async {
+    await _sp.setStringList('history', [id, ...history.where((h) => h != id)].take(30).toList());
+    notifyListeners();
+  }
+
+  Future<void> setReaderScale(double v) async {
+    await _sp.setDouble('readerScale', v.clamp(0.85, 1.3));
+    notifyListeners();
+  }
+
+  Future<void> setAutoHide(bool v) async {
+    await _sp.setBool('autoHide', v);
+    notifyListeners();
+  }
+
   List<ActionDef> get customActions {
     try {
       final list = jsonDecode(_sp.getString('customActions') ?? '[]') as List;

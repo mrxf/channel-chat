@@ -166,7 +166,7 @@ class Native {
     try {
       await _notifier.show(
         id: _msgNotifyId,
-        title: 'ChatBuddy',
+        title: '拾页',
         body: body,
         notificationDetails: NotificationDetails(
           android: AndroidNotificationDetails(

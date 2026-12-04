@@ -161,7 +161,7 @@ class KeepAliveService : Service() {
             Notification.Builder(this).setPriority(Notification.PRIORITY_DEFAULT).setSound(null).setVibrate(null)
         }
         b.setSmallIcon(R.drawable.ic_stat_agent)
-            .setContentTitle("ChatBuddy")
+            .setContentTitle("拾页")
             .setContentText(text)
             .setColor(0xFFD97757.toInt())
             .setOngoing(true)

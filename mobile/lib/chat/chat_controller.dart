@@ -127,7 +127,19 @@ class ChatController extends ChangeNotifier with WidgetsBindingObserver {
   Stream<void> get nudges => _nudges.stream;
   void toast(String t) => _toasts.add(t);
 
-  bool get isReading => entered && _foreground;
+  /// 会话页是否正在展示：只在用户真正打开某个会话时才计已读、开始焚毁倒计时；
+  /// 停留在阅读首页等其他页面时消息保持未读
+  bool _viewing = false;
+  bool get viewing => _viewing;
+  // 不在这里 notifyListeners：会话页在 initState/dispose 中设置它，此时通知会触发 build 期间的 setState；
+  // 已读计时器每个 tick 都会读取最新值
+  set viewing(bool v) {
+    if (_viewing == v) return;
+    _viewing = v;
+    scheduleMicrotask(notifyListeners);
+  }
+
+  bool get isReading => entered && _foreground && _viewing;
 
   /* ================================================================
    *  进入 / 离开
@@ -219,8 +231,8 @@ class ChatController extends ChangeNotifier with WidgetsBindingObserver {
     final text = !entered || session == null || !prefs.keepAlive
         ? null
         : conn == ConnState.online
-            ? '会话进行中，切到后台也能收到消息'
-            : '连接中断，正在重连…';
+            ? '正在同步订阅内容'
+            : '网络不稳定，稍后自动同步';
     if (text == _keepAliveText) return;
     _keepAliveText = text;
     Native.keepAlive(text).then((ok) {
@@ -1003,9 +1015,9 @@ class ChatController extends ChangeNotifier with WidgetsBindingObserver {
 
   String _notifyBody(int count) {
     if (count == 1 && items.lastOrNull?.kind == ItemKind.action) {
-      return '你有一条新的动态，点击查看';
+      return '你关注的讨论有新动态';
     }
-    return '你有 $count 条新消息，点击查看';
+    return '你关注的讨论有 $count 条新回复';
   }
 
   /// 同步锁屏通知与桌面未读角标：

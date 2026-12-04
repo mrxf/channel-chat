@@ -183,11 +183,9 @@ class _SenderHeader extends StatelessWidget {
     return Padding(
       padding: const EdgeInsets.only(bottom: 8),
       child: Row(children: [
-        const BrandMark(size: 16),
-        const SizedBox(width: 8),
-        Container(width: 7, height: 7, decoration: BoxDecoration(color: color, shape: BoxShape.circle)),
-        const SizedBox(width: 6),
-        Flexible(child: Text(l.text, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600, color: p.text.withValues(alpha: 0.85)))),
+        Avatar(name: l.text, color: color, size: 26),
+        const SizedBox(width: 9),
+        Flexible(child: Text(l.text, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: p.text.withValues(alpha: 0.9)))),
         if (m != null && !m.online) ...[const SizedBox(width: 6), Text('离线', style: TextStyle(fontSize: 11.5, color: p.muted))],
       ]),
     );

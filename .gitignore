@@ -5,3 +5,4 @@ src-tauri/gen
 server/node_modules
 .DS_Store
 *.log
+.agent-artifacts/

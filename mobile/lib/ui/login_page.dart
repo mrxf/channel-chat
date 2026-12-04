@@ -66,7 +66,7 @@ class _LoginPageState extends State<LoginPage> {
     if (!mounted) return;
     final list = results[0] as List<FoundServer>;
     final ok = results[1] as bool;
-    if (!_applyFound(list, force: saved.isEmpty && !ok) && saved.isEmpty) _setHint('没有自动发现服务器 · 点雷达图标再找一次，或手动输入');
+    if (!_applyFound(list, force: saved.isEmpty && !ok) && saved.isEmpty) _setHint('附近没有发现圈子 · 点雷达图标再找一次，或手动输入');
   }
 
   @override
@@ -142,7 +142,7 @@ class _LoginPageState extends State<LoginPage> {
         list = await scanSubnet();
       }
       if (!mounted) return;
-      if (!_applyFound(list, force: true)) _setHint('局域网里没有找到服务器，请手动输入地址', -1);
+      if (!_applyFound(list, force: true)) _setHint('附近没有找到圈子，请手动输入地址', -1);
     } finally {
       if (mounted) setState(() => _scanning = false);
     }
@@ -218,7 +218,7 @@ class _LoginPageState extends State<LoginPage> {
       return setState(() => _error = e.message);
     }
     if (name.isEmpty) return setState(() => _error = '请填写显示名称');
-    if (pass.length < 4) return setState(() => _error = '口令至少 4 位');
+    if (pass.length < 4) return setState(() => _error = '邀请码至少 4 位');
 
     // 新消息通知和后台保持在线的常驻通知都需要通知权限（Android 13+）；先完成授权，避免与进房后的后台引导弹窗重叠
     if (prefs.notify || prefs.keepAlive) await Native.requestNotifyPermission();
@@ -254,10 +254,14 @@ class _LoginPageState extends State<LoginPage> {
     final busy = _phase != _Phase.idle;
     final hintColor = _hintKind == 1 ? p.good : (_hintKind == -1 ? p.bad : p.muted);
     return Scaffold(
+      appBar: AppBar(
+        leading: IconButton(onPressed: () => Navigator.of(context).maybePop(), icon: Icon(Icons.close_rounded, color: p.text)),
+      ),
       body: SafeArea(
+        top: false,
         child: Center(
           child: SingleChildScrollView(
-            padding: const EdgeInsets.fromLTRB(24, 32, 24, 24),
+            padding: const EdgeInsets.fromLTRB(24, 0, 24, 24),
             keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 440),
@@ -265,13 +269,22 @@ class _LoginPageState extends State<LoginPage> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    Align(alignment: Alignment.centerLeft, child: SpinningMark(size: 40, spinning: busy)),
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(20),
+                      child: AspectRatio(
+                        aspectRatio: 16 / 9,
+                        child: Stack(fit: StackFit.expand, children: [
+                          Image.asset('assets/illustrations/hero.jpg', fit: BoxFit.cover, alignment: const Alignment(0, -0.2)),
+                          if (busy) ColoredBox(color: Colors.black.withValues(alpha: 0.25), child: const Center(child: SpinningMark(size: 36, spinning: true))),
+                        ]),
+                      ),
+                    ),
                     const SizedBox(height: 22),
-                    Text('欢迎回来', style: TextStyle(fontFamily: serifFamily, fontSize: 32, height: 1.15, color: p.text, fontWeight: FontWeight.w500)),
+                    Text('加入读者圈', style: TextStyle(fontFamily: serifFamily, fontSize: 30, height: 1.15, color: p.text, fontWeight: FontWeight.w700)),
                     const SizedBox(height: 8),
-                    Text('连接到局域网会话，消息端到端加密，阅后即焚。', style: TextStyle(color: p.muted, fontSize: 15, height: 1.5)),
+                    Text('和身边的读者交流文章、互发私信。', style: TextStyle(color: p.muted, fontSize: 15, height: 1.5)),
                     const SizedBox(height: 32),
-                    _label('服务器', p),
+                    _label('圈子地址', p),
                     TextField(
                       controller: _server,
                       enabled: !busy,
@@ -290,7 +303,7 @@ class _LoginPageState extends State<LoginPage> {
                                 : Icon(Icons.radar_rounded, color: p.muted),
                           ),
                           IconButton(
-                            tooltip: '选择服务器',
+                            tooltip: '选择圈子',
                             onPressed: busy ? null : _pickServer,
                             icon: Icon(Icons.expand_more_rounded, color: p.muted),
                           ),
@@ -310,18 +323,18 @@ class _LoginPageState extends State<LoginPage> {
                         ),
                       ),
                     ),
-                    _label('显示名称', p),
+                    _label('昵称', p),
                     TextField(
                       controller: _name,
                       enabled: !busy,
                       maxLength: 24,
                       textInputAction: TextInputAction.next,
                       autofillHints: const [AutofillHints.nickname],
-                      decoration: const InputDecoration(hintText: '对方看到的名字', counterText: ''),
+                      decoration: const InputDecoration(hintText: '其他读者看到的名字', counterText: ''),
                       onSubmitted: (_) => _passFocus.requestFocus(),
                     ),
                     const SizedBox(height: 18),
-                    _label('会话口令', p),
+                    _label('邀请码', p),
                     TextField(
                       controller: _pass,
                       focusNode: _passFocus,
@@ -334,7 +347,7 @@ class _LoginPageState extends State<LoginPage> {
                       style: const TextStyle(fontFamily: monoFamily, fontSize: 15, letterSpacing: 0.5),
                       onSubmitted: (_) => _submit(),
                       decoration: InputDecoration(
-                        hintText: '双方约定的口令',
+                        hintText: '圈主提供的邀请码',
                         hintStyle: TextStyle(fontFamily: null, letterSpacing: 0, color: p.muted.withValues(alpha: 0.8)),
                         suffixIcon: Row(mainAxisSize: MainAxisSize.min, children: [
                           IconButton(
@@ -400,7 +413,7 @@ class _LoginPageState extends State<LoginPage> {
                       const SizedBox(width: 8),
                       Expanded(
                         child: Text(
-                          '口令在本地经 scrypt 拉伸，不会离开这台设备。\n消息使用 XChaCha20-Poly1305 端到端加密，服务器只转发密文。',
+                          '邀请码只保存在这台设备上。',
                           style: TextStyle(color: p.muted, fontSize: 12, height: 1.6),
                         ),
                       ),
@@ -441,7 +454,7 @@ class _RememberRow extends StatelessWidget {
         child: Row(children: [
           Expanded(
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text('在本机记住口令', style: TextStyle(fontSize: 14.5, color: p.text)),
+              Text('记住邀请码', style: TextStyle(fontSize: 14.5, color: p.text)),
               const SizedBox(height: 2),
               Text('使用系统密钥库加密保存，只能在这台手机上解开', style: TextStyle(fontSize: 12, color: p.muted)),
             ]),

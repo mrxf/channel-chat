@@ -1,8 +1,8 @@
-// 视觉主题：沿用桌面端的暖色调（浅色）与中性深色，强调色为品牌陶土色
+// 视觉主题「拾页」：纸白 + 墨黑 + 朱砂红，编辑出版物质感
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
-const brand = Color(0xFFD97757);
+const brand = Color(0xFFE8553D);
 
 const memberColors = [
   Color(0xFFD97757),
@@ -38,14 +38,14 @@ class Palette extends ThemeExtension<Palette> {
   final bool proseSerif;
 
   static const light = Palette(
-    bg: Color(0xFFFAF9F5),
-    side: Color(0xFFF3F1EA),
+    bg: Color(0xFFFAF8F3),
+    side: Color(0xFFF3F0E8),
     panel: Color(0xFFFFFFFF),
-    text: Color(0xFF2B2A27),
-    muted: Color(0xFF8A877E),
-    line: Color(0xFFE6E2D8),
-    bubble: Color(0xFFEFECE3),
-    hover: Color(0xFFEBE8DE),
+    text: Color(0xFF1F2328),
+    muted: Color(0xFF8C8A85),
+    line: Color(0xFFECE8DF),
+    bubble: Color(0xFFF2EFE7),
+    hover: Color(0xFFEDE9E0),
     codeBg: Color(0xFFF1EEE6),
     preBg: Color(0xFF2B2A27),
     preText: Color(0xFFF0EEE6),
@@ -55,10 +55,10 @@ class Palette extends ThemeExtension<Palette> {
   );
 
   static const dark = Palette(
-    bg: Color(0xFF1C1B1A),
-    side: Color(0xFF161615),
-    panel: Color(0xFF262624),
-    text: Color(0xFFE8E7E3),
+    bg: Color(0xFF141414),
+    side: Color(0xFF101010),
+    panel: Color(0xFF1E1E1E),
+    text: Color(0xFFEDEBE6),
     muted: Color(0xFF8E8C86),
     line: Color(0xFF34332F),
     bubble: Color(0xFF302F2C),
@@ -194,5 +194,16 @@ ThemeData buildTheme(Brightness b) {
     pageTransitionsTheme: const PageTransitionsTheme(builders: {
       TargetPlatform.android: PredictiveBackPageTransitionsBuilder(),
     }),
+    navigationBarTheme: NavigationBarThemeData(
+      backgroundColor: Colors.transparent,
+      surfaceTintColor: Colors.transparent,
+      indicatorColor: Colors.transparent,
+      height: 64,
+      labelTextStyle: WidgetStateProperty.resolveWith((s) => TextStyle(
+            fontSize: 11,
+            fontWeight: s.contains(WidgetState.selected) ? FontWeight.w600 : FontWeight.w500,
+            color: s.contains(WidgetState.selected) ? p.text : p.muted,
+          )),
+    ),
   );
 }

@@ -45,6 +45,7 @@ void main() {
     SharedPreferences.setMockInitialValues({});
     final chat = ChatController(await Prefs.load());
     await chat.join(server: '127.0.0.1:$port', displayName: 'phone', pass: pass);
+    chat.viewing = true; // 模拟会话页正在展示，才会计已读
     expect(chat.conn, ConnState.online);
 
     peer = await Process.start('node', ['tool/peer.mjs', 'ws://127.0.0.1:$port/ws', pass]);

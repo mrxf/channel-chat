@@ -38,21 +38,21 @@ void main() {
 
     // 第一条消息：响铃提醒，count = 1
     chat.debugInject(peerConn, {'t': 'msg', 'cid': peerCid, 'name': 'Alice', 'id': 'm1', 'text': 'first', 'ts': now});
-    expect(events, ['notify:1:alert:你有 1 条新消息，点击查看']);
+    expect(events, ['notify:1:alert:你关注的讨论有 1 条新回复']);
 
     // 8 秒内连收群聊第二条 + 私聊一条：静默刷新锁屏文案与角标数（2 -> 3），不重复响铃
     chat.debugInject(peerConn, {'t': 'msg', 'cid': peerCid, 'name': 'Alice', 'id': 'm2', 'text': 'second', 'ts': now + 100});
     chat.debugInject(peerConn, {'t': 'action', 'cid': peerCid, 'dm': chat.cid, 'name': 'Alice', 'id': 'a1', 'prefix': '拍了拍', 'suffix': '肩膀', 'ts': now + 200});
     expect(events, [
-      'notify:1:alert:你有 1 条新消息，点击查看',
-      'notify:2:silent:你有 2 条新消息，点击查看',
-      'notify:3:silent:你有 3 条新消息，点击查看',
+      'notify:1:alert:你关注的讨论有 1 条新回复',
+      'notify:2:silent:你关注的讨论有 2 条新回复',
+      'notify:3:silent:你关注的讨论有 3 条新回复',
     ]);
 
     // 后台期间对端清空群聊（burn）：剩余 1 条私聊未读，只发一次静默更新（不逐条抖动）
     events.clear();
     chat.debugInject(peerConn, {'t': 'burn', 'cid': peerCid, 'name': 'Alice'});
-    expect(events, ['notify:1:silent:你有一条新的动态，点击查看']);
+    expect(events, ['notify:1:silent:你关注的讨论有新动态']);
 
     // 对端再清空私聊：未读全部归零，自动清除锁屏通知与桌面角标
     events.clear();
@@ -62,7 +62,7 @@ void main() {
     // 单独收到拍一拍：_notifiedCount 已清零，count = 1 仍会补发通知与角标
     events.clear();
     chat.debugInject(peerConn, {'t': 'action', 'cid': peerCid, 'name': 'Alice', 'id': 'a2', 'prefix': '戳了戳', 'suffix': '', 'ts': now + 300});
-    expect(events, ['notify:1:silent:你有一条新的动态，点击查看']);
+    expect(events, ['notify:1:silent:你关注的讨论有新动态']);
 
     // 回到前台（解锁亮屏进入 App）：自动清除通知与角标
     events.clear();
@@ -74,7 +74,7 @@ void main() {
     chat.didChangeAppLifecycleState(AppLifecycleState.paused);
     events.clear();
     chat.debugInject(peerConn, {'t': 'msg', 'cid': peerCid, 'name': 'Alice', 'id': 'm3', 'text': 'third', 'ts': now + 400});
-    expect(events, ['notify:1:alert:你有 1 条新消息，点击查看']);
+    expect(events, ['notify:1:alert:你关注的讨论有 1 条新回复']);
     events.clear();
     await prefs.setNotify(false);
     expect(events, ['clear']);

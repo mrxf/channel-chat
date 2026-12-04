@@ -2,6 +2,7 @@
 // 右键书 = 菜单（推荐给别人 / 删除本机副本 / 编辑）；阅读位置按书记住（章节 + 章内滚动位置）。
 // 老板键、退出房间时由 main.js 调用 close() 立即收起。
 import { getLang } from './i18n.js';
+import { native } from './native.js';
 import { COVER_COUNT, coverUrl, fmtWords, chaptersFor, stripInline, sanitizeMeta } from './shelf.js';
 
 const L = (zh, en) => (getLang() === 'en' ? en : zh);
@@ -57,6 +58,16 @@ export function createShelfView(o) {
     fileInput.value = '';
     if (files.length) await shelf.mountFiles(files, { article: pickArticle });
   };
+
+  /** 桌面端用系统对话框（只有 txt / md 可选）；浏览器调试退回 <input type=file> */
+  async function pickFiles(article) {
+    pickArticle = article;
+    o.beforePick();
+    if (!native.canPickTexts) { fileInput.click(); return; }
+    let files = [];
+    try { files = await native.pickTexts(article ? L('选择要发布的文章（txt / md）', 'Choose an article (txt / md)') : L('选择要挂上书摊的书（txt / md）', 'Choose books (txt / md)')); } catch { return; }
+    if (files.length) await shelf.mountFiles(files, { article });
+  }
 
   const card = (meta, { sub, byline, badge, dim, data }) => `
     <button type="button" class="bk${dim ? ' dim' : ''}" ${data}>
@@ -326,8 +337,8 @@ export function createShelfView(o) {
     }
     switch (t.dataset.act) {
       case 'close': close(); break;
-      case 'mount': pickArticle = false; o.beforePick(); fileInput.click(); break;
-      case 'mount-article': pickArticle = true; o.beforePick(); fileInput.click(); break;
+      case 'mount': pickFiles(false); break;
+      case 'mount-article': pickFiles(true); break;
       case 'back': reading = null; render(); break;
       case 'share': if (reading) share(reading.meta, ownerCidOf(reading.meta, reading.owner), e); break;
       case 'retry': if (reading) openBook(reading.meta, reading.owner, reading.ownerName); break;

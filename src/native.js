@@ -84,6 +84,18 @@ const base = {
   },
 
   /** 局域网自动发现（Bonjour / mDNS），返回 [{ name, host, port }] */
+  /** 书摊挂书：系统文件选择框，只有 txt / md 可选（其他文件是灰的）。返回 {name, size, arrayBuffer()}，用户取消时返回 [] */
+  canPickTexts: inTauri,
+  async pickTexts(title) {
+    const list = await invoke('pick_texts', { title: title || null });
+    return list.map((f) => ({
+      name: f.name,
+      size: f.id ? f.size : 0,
+      bad: !f.id,
+      arrayBuffer: () => (f.id ? invoke('read_picked', { id: f.id }) : Promise.resolve(new ArrayBuffer(0))),
+    }));
+  },
+
   canDiscover: inTauri,
   async discover(timeoutMs = 1500) {
     if (!inTauri) return [];

@@ -1,10 +1,10 @@
 // 书摊阅读页：从挂载人那里拉取正文（带进度）后沉浸式阅读
 //   - 默认只显示正文；点屏幕中间呼出顶栏（返回、书名）和底部面板（章节进度、目录、字号、翻页方式、收藏、推荐）
-//   - 三种翻页方式：连续滚动（一章读完直接滚进下一章）/ 左右翻页 / 仿真翻书（3D 翻页）
+//   - 三种翻页方式：连续滚动（一章读完直接滚进下一章）/ 左右翻页 / 仿真翻书（掀起页角、沿折线翻过去）
 //   - 阅读位置按「章节 + 章内比例」保存，换翻页方式、改字号都能回到原处
-import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 
 import '../chat/models.dart';
@@ -13,6 +13,7 @@ import '../folio/common.dart';
 import '../ui/theme.dart';
 import 'book.dart';
 import 'book_cover.dart';
+import 'page_curl.dart';
 import 'shelf_hub.dart';
 import 'shelf_share.dart';
 
@@ -167,59 +168,72 @@ class _BookPageState extends State<BookPage> with TickerProviderStateMixin {
    * ================================================================ */
   final _scroll = ScrollController();
   int _first = 0, _last = 0; // 已加载的章节范围
-  final Map<int, GlobalKey> _heads = {};
+  final Map<int, GlobalKey> _chKeys = {}; // 每章一个 sliver：用它的滚动范围判断读到哪一章（标题滚出屏幕被回收也不影响）
   double _restoreFrac = -1;
-  final _viewKey = GlobalKey();
 
   void _openScrollAt(int ch, double frac) {
     _first = _last = ch;
-    _heads.clear();
+    _chKeys.clear();
     _restoreFrac = frac;
     if (_scroll.hasClients) _scroll.jumpTo(0);
     _restoreScroll();
   }
 
-  /// 懒加载列表的高度是边渲染边估算的：分几帧逐步跳到章内比例对应的位置
+  /// 某章 sliver 在整个滚动内容里的起点和高度（懒加载列表的高度是估算的，会随滚动逐步变准）
+  (double, double)? _chExtent(int ch) {
+    final r = _chKeys[ch]?.currentContext?.findRenderObject();
+    if (r is! RenderSliver || !r.attached || r.geometry == null) return null;
+    return (r.constraints.precedingScrollExtent, r.geometry!.scrollExtent);
+  }
+
+  /// 恢复到章内比例：估算高度会在跳过去之后变化，所以连跳几帧直到稳定
   void _restoreScroll([int tries = 0]) {
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || !_scroll.hasClients || _restoreFrac < 0) return;
+      if (!mounted || _restoreFrac < 0) return;
+      if (!_scroll.hasClients) {
+        if (tries > 20) {
+          _restoreFrac = -1;
+        } else {
+          _restoreScroll(tries + 1); // 还没挂上：下一帧再试，不能就此卡住（否则滚动监听永远不工作）
+        }
+        return;
+      }
       final pos = _scroll.position;
-      final target = _restoreFrac * (pos.maxScrollExtent + pos.viewportDimension * 0.5);
-      _scroll.jumpTo(target.clamp(0.0, pos.maxScrollExtent));
-      if (tries > 12 || _restoreFrac == 0) {
+      final e = _chExtent(_first);
+      final target = e == null ? 0.0 : e.$1 + _restoreFrac * e.$2 - pos.viewportDimension * 0.25;
+      final to = target.clamp(0.0, pos.maxScrollExtent);
+      final moved = (to - pos.pixels).abs() > 1;
+      if (moved) _scroll.jumpTo(to);
+      if (_restoreFrac == 0 || tries > 12 || (!moved && tries > 1)) {
         _restoreFrac = -1;
+        _onScroll();
       } else {
         _restoreScroll(tries + 1);
       }
     });
   }
 
-  double? _headTop(int ch) {
-    final box = _heads[ch]?.currentContext?.findRenderObject() as RenderBox?;
-    final view = _viewKey.currentContext?.findRenderObject() as RenderBox?;
-    if (box == null || view == null || !box.attached) return null;
-    return box.localToGlobal(Offset.zero, ancestor: view).dy;
+  /// 快到底就接上下一章。滚动时检查，每次布局后也检查（一章很短、根本滚不动时也能接上）
+  void _maybeExtend() {
+    final chs = _chapters;
+    if (_mode != 'scroll' || chs == null || !_scroll.hasClients || _last >= chs.length - 1) return;
+    if (_scroll.position.extentAfter < _scroll.position.viewportDimension * 1.5) setState(() => _last++);
   }
 
   void _onScroll() {
     if (_mode != 'scroll' || !_scroll.hasClients || _restoreFrac >= 0) return;
-    final chs = _chapters;
-    if (chs == null) return;
+    if (_chapters == null) return;
     final pos = _scroll.position;
-    // 快到底：接上下一章
-    if (pos.extentAfter < 1200 && _last < chs.length - 1) setState(() => _last++);
-    // 当前章 = 最后一个标题已经滚过屏幕上方 1/4 的章
+    _maybeExtend();
+    // 当前章 = 起点已经滚过屏幕上方 1/4 处的最后一章
+    final line = pos.pixels + pos.viewportDimension * 0.25;
     var cur = _first;
     for (var i = _first; i <= _last; i++) {
-      final top = _headTop(i);
-      if (top != null && top <= pos.viewportDimension * 0.25) cur = i;
+      final e = _chExtent(i);
+      if (e != null && e.$1 <= line) cur = i;
     }
-    final top = _headTop(cur);
-    final next = cur < _last ? _headTop(cur + 1) : null;
-    if (top != null) {
-      final h = next != null ? next - top : (pos.maxScrollExtent + pos.viewportDimension - (pos.pixels + top));
-      if (h > 0) _frac = ((-top + pos.viewportDimension * 0.25) / h).clamp(0.0, 1.0);
-    }
+    final e = _chExtent(cur);
+    if (e != null && e.$2 > 0) _frac = ((line - e.$1) / e.$2).clamp(0.0, 1.0);
     if (cur != _ch) {
       setState(() => _ch = cur);
       _save();
@@ -254,16 +268,15 @@ class _BookPageState extends State<BookPage> with TickerProviderStateMixin {
     ];
     for (var ch = _first; ch <= _last; ch++) {
       final segs = _segs(ch);
-      final key = _heads.putIfAbsent(ch, GlobalKey.new);
       slivers.add(SliverPadding(
-        padding: const EdgeInsets.symmetric(horizontal: 24),
+        key: _chKeys.putIfAbsent(ch, GlobalKey.new),
+        padding: EdgeInsets.fromLTRB(24, ch == _first ? 8 : 40, 24, 0),
         sliver: SliverList.builder(
           itemCount: segs.length + (ch == 0 ? 1 : 0),
           itemBuilder: (_, i) {
             if (ch == 0 && i == 0) return _kicker(p);
             final s = segs[i - (ch == 0 ? 1 : 0)];
-            final v = _segView(p, s);
-            return s == segs.first ? KeyedSubtree(key: key, child: Padding(padding: EdgeInsets.only(top: ch == _first ? 8 : 40), child: v)) : v;
+            return _segView(p, s);
           },
         ),
       ));
@@ -274,7 +287,10 @@ class _BookPageState extends State<BookPage> with TickerProviderStateMixin {
         child: Center(child: Text(_last == chs.length - 1 ? '— 完 —' : '继续上滑阅读下一章', style: TextStyle(fontSize: 13, color: p.muted, letterSpacing: 2))),
       ),
     ));
-    return CustomScrollView(key: _viewKey, controller: _scroll, physics: const BouncingScrollPhysics(), slivers: slivers);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _restoreFrac < 0) _maybeExtend();
+    });
+    return CustomScrollView(controller: _scroll, physics: const BouncingScrollPhysics(), slivers: slivers);
   }
 
   Widget _kicker(Palette p) => Padding(
@@ -293,6 +309,7 @@ class _BookPageState extends State<BookPage> with TickerProviderStateMixin {
   int? _pageIdx; // 当前章里的第几页；null = 按 _frac 换算
   late final AnimationController _turn;
   int _dir = 0; // 1 向后翻，-1 向前翻
+  double _grabY = -1; // 拖动开始时手指的高度（仿真翻书决定从哪个角掀起）；点击翻页时为 -1
   Size _pageSize = Size.zero;
 
   List<List<_Seg>> _paginate(Palette p, int ch, Size size) {
@@ -384,6 +401,7 @@ class _BookPageState extends State<BookPage> with TickerProviderStateMixin {
       HapticFeedback.lightImpact();
       return;
     }
+    _grabY = -1;
     setState(() => _dir = dir);
     await _turn.forward(from: _turn.value);
     _setPage(to.$1, to.$2);
@@ -462,22 +480,15 @@ class _BookPageState extends State<BookPage> with TickerProviderStateMixin {
           final top = _dir > 0 ? here : other;
           final under = _dir > 0 ? other : here;
           final progress = _dir > 0 ? t : 1 - t; // 上层页「离开」的程度
-          Widget moving;
           if (_mode == 'flip') {
-            moving = Transform(
-              alignment: Alignment.centerLeft,
-              transform: Matrix4.identity()
-                ..setEntry(3, 2, 0.0011)
-                ..rotateY(-progress * math.pi / 2),
-              child: Stack(children: [
-                top,
-                // 翻起来的纸面变暗，像光照
-                Positioned.fill(child: IgnorePointer(child: ColoredBox(color: Colors.black.withValues(alpha: 0.18 * progress)))),
-              ]),
-            );
-          } else {
-            moving = Transform.translate(offset: Offset(-progress * w, 0), child: top);
+            // 往后翻：手指抓的那个角；往前翻（上一页翻回来）统一从下角
+            final h = box.maxHeight;
+            final grab = _dir > 0 && _grabY >= 0 ? _grabY : h * 0.85;
+            final bottom = grab >= h * 0.4;
+            final lift = _dir > 0 && _grabY >= 0 ? ((bottom ? h - grab : grab) / h).clamp(0.04, 0.4) : 0.12;
+            return PageCurl(top: top, under: under, progress: progress, back: Color.lerp(p.bg, p.text, 0.04)!, fromBottom: bottom, lift: lift);
           }
+          final Widget moving = Transform.translate(offset: Offset(-progress * w, 0), child: top);
           return Stack(children: [
             under,
             // 下面那页的阴影：翻得越多越亮
@@ -532,6 +543,7 @@ class _BookPageState extends State<BookPage> with TickerProviderStateMixin {
                   child: GestureDetector(
                     behavior: HitTestBehavior.opaque,
                     onTapUp: _tapUp,
+                    onHorizontalDragStart: _mode == 'scroll' ? null : (d) => _grabY = d.localPosition.dy,
                     onHorizontalDragUpdate: _mode == 'scroll' ? null : _dragUpdate,
                     onHorizontalDragEnd: _mode == 'scroll' ? null : _dragEnd,
                     child: _mode == 'scroll' ? _scrollView(p) : _paged(p),

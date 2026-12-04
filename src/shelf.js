@@ -254,9 +254,10 @@ export function createShelf(o) {
     let added = 0, skipped = 0, big = 0, long = 0, notText = 0;
     for (const f of files) {
       if (mine.length >= MAX_BOOKS) { skipped++; continue; }
-      if (!TEXT_EXT_RE.test(f.name)) { notText++; continue; }
+      if (f.bad || !TEXT_EXT_RE.test(f.name)) { notText++; continue; }
       if (f.size > MAX_FILE) { big++; continue; }
-      const bytes = new Uint8Array(await f.arrayBuffer());
+      let bytes;
+      try { bytes = new Uint8Array(await f.arrayBuffer()); } catch (e) { String(e).includes('tooLarge') ? big++ : skipped++; continue; }
       if (isBinaryBytes(bytes)) { notText++; continue; }
       const text = normalizeText(decodeBytes(bytes));
       if (!text) { skipped++; continue; }

@@ -74,4 +74,36 @@ void main() {
       expect(find.text('第2章 测试'), findsWidgets);
     });
   }
+
+  testWidgets('scroll: swipe up flows into next chapters and tracks chapter', (t) async {
+    t.view.physicalSize = const Size(1080, 2340);
+    t.view.devicePixelRatio = 3;
+    final (prefs, app) = await setup('scroll');
+    await t.pumpWidget(app);
+    await t.pumpAndSettle();
+    for (var i = 0; i < 80 && prefs.bookChapter(meta.id) < 2; i++) {
+      await t.fling(find.byType(CustomScrollView), const Offset(0, -500), 2500);
+      await t.pumpAndSettle();
+    }
+    expect(prefs.bookChapter(meta.id), 2);
+    expect(find.textContaining('第3章'), findsWidgets);
+  });
+
+  testWidgets('scroll: restores into middle chapter', (t) async {
+    t.view.physicalSize = const Size(1080, 2340);
+    t.view.devicePixelRatio = 3;
+    SharedPreferences.setMockInitialValues({'readerMode': 'scroll'});
+    final prefs = await Prefs.load();
+    await prefs.setBookChapter(meta.id, 1);
+    await prefs.setBookFrac(meta.id, 0.5);
+    final hub = _FakeHub(ChatController(prefs), text);
+    await t.pumpWidget(MaterialApp(theme: buildTheme(Brightness.light), home: BookPage(hub: hub, prefs: prefs, meta: meta, ownerName: '我')));
+    await t.pumpAndSettle();
+    expect(find.textContaining('这是第2章'), findsWidgets);
+    for (var i = 0; i < 60 && prefs.bookChapter(meta.id) < 2; i++) {
+      await t.fling(find.byType(CustomScrollView), const Offset(0, -500), 2500);
+      await t.pumpAndSettle();
+    }
+    expect(prefs.bookChapter(meta.id), 2);
+  });
 }

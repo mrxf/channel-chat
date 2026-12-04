@@ -1,4 +1,5 @@
 mod discovery;
+mod picker;
 mod media_perm;
 mod prefs;
 mod relay;
@@ -51,7 +52,9 @@ fn request_attention(app: AppHandle) {
 pub fn run() {
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_notification::init())
+        .plugin(tauri_plugin_dialog::init())
         .manage(vault::Vault::default())
+        .manage(picker::PickerState::default())
         .manage(relay::RelayState::default())
         .manage(updater::UpdaterState::default())
         .register_uri_scheme_protocol(vault::SCHEME, vault::protocol)
@@ -71,6 +74,8 @@ pub fn run() {
             updater::update_install,
             updater::update_cancel,
             updater::update_restart,
+            picker::pick_texts,
+            picker::read_picked,
             updater::update_open_url,
             vault::media_put,
             vault::media_drop,

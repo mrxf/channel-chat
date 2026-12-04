@@ -1,0 +1,25 @@
+src/decoy-agent.js
+  s_372c561329e2f6::t_cfa846a62a4bae 1-138
+src/i18n.js
+  s_372c561329e2f6::t_fe40936eb0b664 251,584
+src/main.js
+  s_372c561329e2f6::t_a9be63afb2de71 8,483-489,1505,1588-1595,1598,2315-2317,2486
+src/style.css
+  s_372c561329e2f6::t_c5a713e31f7860 208
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.4.1",
+  "base_commit_sha": "4ab8339c417faafaf777296d22639a00fd54e349",
+  "prompts": {},
+  "sessions": {
+    "s_372c561329e2f6": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "f5d02ce0-b19a-4cca-be1d-9cbfc7822cf0",
+        "model": "unknown"
+      },
+      "human_author": "mrxf <zhshy123@foxmail.com>"
+    }
+  }
+}

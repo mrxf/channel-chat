@@ -1,0 +1,27 @@
+.github/workflows/ios.yml
+  s_f7a6934f339606::t_704d1841e05fa0 1-85
+mobile/ios/ExportOptions.plist
+  s_f7a6934f339606::t_78419df73881b9 1-16
+mobile/ios/Runner.xcodeproj/project.pbxproj
+  s_f7a6934f339606::t_00dfa07e4714cd 385-386,402,419,434,565-566,588-589
+mobile/ios/Runner/Info.plist
+  s_f7a6934f339606::t_d4ecc48337c7ab 10,18,27-28,31-47
+mobile/pubspec.yaml
+  s_f7a6934f339606::t_ad893d56a8432e 2
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.4.1",
+  "base_commit_sha": "2fbbe95f371f355cbb9289979ba613625ecc925c",
+  "prompts": {},
+  "sessions": {
+    "s_f7a6934f339606": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "9c0894c9-f3d1-4c7f-b1f3-cf712fbe1ac1",
+        "model": "unknown"
+      },
+      "human_author": "mrxf <zhshy123@foxmail.com>"
+    }
+  }
+}

@@ -1,0 +1,85 @@
+# iOS 客户端打包并上传到 TestFlight（mobile/，Flutter）
+#
+# 触发：推送到 ci/** 分支且 mobile/ 有改动时自动跑；
+#       或手动运行 —— Actions 页面 → iOS TestFlight → Run workflow（需本文件已在 main 上）
+#
+# 签名：用 App Store Connect API Key 做云端自动签名（xcodebuild -allowProvisioningUpdates），
+#       不需要导出证书和描述文件。Key 需要 Admin 角色（云端管理的分发证书要求）。
+# 仓库 Secrets：
+#   ASC_KEY_ID         API Key 的 Key ID
+#   ASC_ISSUER_ID      Issuer ID
+#   ASC_KEY_P8_BASE64  下载的 AuthKey_XXXX.p8 做 base64：base64 -i AuthKey_XXXX.p8 | pbcopy
+#
+# 构建号：pubspec 的 build number + "." + 运行序号（如 10702.15），保证每次上传都递增。
+name: iOS TestFlight
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ['ci/**']
+    paths:
+      - 'mobile/**'
+      - '.github/workflows/ios.yml'
+
+permissions:
+  contents: read
+
+env:
+  FLUTTER_VERSION: 3.44.2
+
+jobs:
+  testflight:
+    runs-on: macos-latest
+    concurrency:
+      group: ios-${{ github.ref }}
+      cancel-in-progress: true
+    defaults:
+      run:
+        working-directory: mobile
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+
+      - name: Dependencies
+        run: flutter pub get
+
+      - name: API key
+        shell: bash
+        env:
+          P8: ${{ secrets.ASC_KEY_P8_BASE64 }}
+        run: |
+          [[ -n "$P8" ]] || { echo "::error::缺少 ASC_KEY_P8_BASE64 等 Secrets，见本文件顶部说明"; exit 1; }
+          echo "$P8" | base64 --decode > "$RUNNER_TEMP/AuthKey.p8"
+
+      - name: Build (Flutter, unsigned)
+        shell: bash
+        run: |
+          BUILD=$(grep -E '^version:' pubspec.yaml | sed -E 's/.*\+//')
+          flutter build ios --release --no-codesign --build-number "$BUILD.${{ github.run_number }}"
+
+      - name: Archive & upload to TestFlight
+        shell: bash
+        env:
+          KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ISSUER: ${{ secrets.ASC_ISSUER_ID }}
+        run: |
+          AUTH=(-allowProvisioningUpdates
+                -authenticationKeyPath "$RUNNER_TEMP/AuthKey.p8"
+                -authenticationKeyID "$KEY_ID"
+                -authenticationKeyIssuerID "$ISSUER")
+          cd ios
+          xcodebuild -workspace Runner.xcworkspace -scheme Runner -configuration Release \
+            -destination 'generic/platform=iOS' -archivePath "$RUNNER_TEMP/Runner.xcarchive" \
+            archive "${AUTH[@]}"
+          # ExportOptions 里 destination=upload：导出后直接传到 App Store Connect
+          xcodebuild -exportArchive -archivePath "$RUNNER_TEMP/Runner.xcarchive" \
+            -exportOptionsPlist ExportOptions.plist -exportPath "$RUNNER_TEMP/export" "${AUTH[@]}"
+
+      - name: Cleanup key
+        if: always()
+        run: rm -f "$RUNNER_TEMP/AuthKey.p8"
